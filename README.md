@@ -57,8 +57,10 @@ Datei-Übergaben aus anderen Programmen an, das Standard-Backend von Slint nicht
 
 ## Icon und Start
 
-Das Icon baut `python3 -I icon/bauen.py` aus einer Gerätezeichnung des Marklife-
-Handbuches (Herkunft und Lizenz in `icon/HERKUNFT.md`). Installiert liegt es als
+Das Icon liegt fertig im Repo (`icon/labeldrucker-<Seite>.png`). Gebaut hat es
+`python3 -I icon/bauen.py` aus einer Gerätezeichnung des Marklife-Handbuches; diese
+Zeichnung ist Marklife-Material und liegt nicht im Repo, wer nachbauen will, legt sie
+selbst in `icon/` (Herkunft und Lizenz in `icon/HERKUNFT.md`). Installiert liegt es als
 `~/.local/share/icons/hicolor/…/apps/labeldrucker.png`, der Menüeintrag heißt
 **Labeldrucker** und liegt in `~/.local/share/applications/labeldrucker.desktop`.
 Über die Verknüpfung gestartete Bilder landen direkt auf dem Etikett.

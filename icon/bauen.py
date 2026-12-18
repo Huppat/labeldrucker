@@ -7,9 +7,14 @@ Grundlage ist `quelle-ausschnitt.png`: die Dreiviertel-Ansicht des P15 aus dem
 Marklife-Handbuch (siehe HERKUNFT.md), freigestellt auf 770 × 696 Punkt. Daraus
 wird die dunkle Kontur genommen, die gepunkteten Beschriftungslinien fallen weg,
 und über dem Schnittschlitz sitzt ein Etikett mit drei Textzeilen.
+
+Die Zeichnung ist Material von Marklife bzw. PRISTAR und liegt **nicht** im
+Repository. Wer das Icon nachbauen will, holt sie sich selbst in diesen Ordner –
+die fertigen `labeldrucker-<Seite>.png` sind eingecheckt.
 """
 
 import os
+import sys
 from PIL import Image, ImageDraw
 
 GRUND = os.path.dirname(os.path.abspath(__file__))
@@ -17,11 +22,18 @@ KANVAS = 512
 TINTE = (38, 51, 63)
 GRAU = (110, 122, 133, 255)
 SEITEN = (512, 256, 128, 64, 48, 32, 24, 16)
+QUELLE = os.path.join(GRUND, 'quelle-ausschnitt.png')
+
+if not os.path.exists(QUELLE):
+    sys.exit(
+        "quelle-ausschnitt.png fehlt in icon/ – die Gerätezeichnung aus dem "
+        "Marklife-Handbuch dort ablegen (Adresse in HERKUNFT.md), dann noch mal."
+    )
 
 
 def kontur():
     """Nur die Linien des Geräts: dunkle Pixel, ohne die Punktlinien der Beschriftung."""
-    umriss = Image.open(os.path.join(GRUND, 'quelle-ausschnitt.png')).convert('L')
+    umriss = Image.open(QUELLE).convert('L')
     punkte = {(y, x) for y in range(umriss.height) for x in range(umriss.width)
               if umriss.getpixel((x, y)) < 150}
     gruppen = []
