@@ -344,8 +344,8 @@ fn drucken(
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let (breite, hoehe) = commands::etikett_punkte(ETIKETT_LAENGE_MM, ETIKETT_BREITE_MM);
     let auftrag = device::Auftrag {
-        breite,
-        hoehe,
+        quer_punkte: breite,
+        vorschub_punkte: hoehe,
         stufe,
     };
     device::drucke(verbindung, &auftrag, &vec![raster.to_vec(); anzahl])?;
@@ -996,8 +996,8 @@ fn drucken_aus_der_flaeche(schwach: slint::Weak<LabelApp>) {
         let ergebnis = (|| -> Result<_, Box<dyn Error + Send + Sync>> {
             let mut verbindung = verbindung_offnen()?;
             let auftrag = device::Auftrag {
-                breite,
-                hoehe,
+                quer_punkte: breite,
+                vorschub_punkte: hoehe,
                 stufe,
             };
             device::drucke(&mut *verbindung, &auftrag, &vec![raster_kopie; anzahl])

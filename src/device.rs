@@ -129,10 +129,10 @@ fn deuten(code: u8) -> Zustand {
 }
 
 pub struct Auftrag {
-    /// Punkt quer zur Kopfbreite.
-    pub breite: u16,
-    /// Punkt in Transportrichtung.
-    pub hoehe: u16,
+    /// Punkt quer zur Kopfbreite – bei den 15-mm-Etiketten 120 Punkt.
+    pub quer_punkte: u16,
+    /// Punkt in Vorschubrichtung – bei den 50-mm-Etiketten 400 Punkt.
+    pub vorschub_punkte: u16,
     /// Stufe 1 bis 3.
     pub stufe: u8,
 }
@@ -144,25 +144,25 @@ pub fn drucke(
     auftrag: &Auftrag,
     rasters: &[Vec<u8>],
 ) -> io::Result<usize> {
-    if auftrag.breite as u32 > commands::KOPF_MAX_PUNKTE {
+    if auftrag.quer_punkte as u32 > commands::KOPF_MAX_PUNKTE {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
                 "{} Punkt sind breiter als der Kopf ({})",
-                auftrag.breite, commands::KOPF_MAX_PUNKTE
+                auftrag.quer_punkte, commands::KOPF_MAX_PUNKTE
             ),
         ));
     }
-    let bytes_pro_zeile = (auftrag.breite as usize + 7) / 8;
+    let bytes_pro_zeile = (auftrag.quer_punkte as usize + 7) / 8;
     for (nummer, raster) in rasters.iter().enumerate() {
-        if raster.len() != bytes_pro_zeile * auftrag.hoehe as usize {
+        if raster.len() != bytes_pro_zeile * auftrag.vorschub_punkte as usize {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
                     "Etikett {}: {} Bytes Raster, erwartet {}",
                     nummer + 1,
                     raster.len(),
-                    bytes_pro_zeile * auftrag.hoehe as usize
+                    bytes_pro_zeile * auftrag.vorschub_punkte as usize
                 ),
             ));
         }
@@ -181,14 +181,17 @@ pub fn drucke(
     verbindung.senden(&commands::positionserkennung(true))?;
 
     for raster in rasters {
-        verbindung.senden(&commands::raster(auftrag.breite, auftrag.hoehe, raster))?;
+        verbindung.senden(&commands::raster(auftrag.quer_punkte, auftrag.vorschub_punkte, raster))?;
         verbindung.senden(&commands::naechstes_etikett())?;
         // Der Drucker braucht nach dem Etikett einen Moment für den Vorschub.
         thread::sleep(Duration::from_millis(200));
     }
-    // Nach dem letzten Etikett läuft der Vorschub noch: die Erkennung muss
-    // zuerst aus, dann darf freigegeben werden – sonst bricht der Vorschub ab.
-    thread::sleep(Duration::from_millis(600));
+    // Nach dem letzten Etikett druckt der Kopf noch eine Weile, erst dann läuft
+    // der sensorgeführte Vorschub. Die Erkennung darf erst ausgehen, wenn der
+    // Vorschub durch ist – sonst bricht er ab und der Drucker stehen. Die Frist
+    // richtet sich nach der Etikettgröße: rund 6 ms je Punkt Druckhöhe plus
+    // 1,2 Sekunden Vorschub. Am 50-mm-Etikett sind das etwa 3,6 Sekunden.
+    thread::sleep(Duration::from_millis(auftrag.vorschub_punkte as u64 * 6 + 1200));
     verbindung.senden(&commands::positionserkennung(false))?;
     verbindung.senden(&commands::freigeben())?;
 
