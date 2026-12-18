@@ -47,6 +47,14 @@ Nötig sind Rust (Ausgabe 1.85 oder neuer, die `Cargo.toml` nutzt Edition 2024) 
 die Entwicklungspakete von **Qt 6**. Das Qt-Backend ist Absicht: nur es nimmt
 Datei-Übergaben aus anderen Programmen an, das Standard-Backend von Slint nicht.
 
+## Icon und Start
+
+Das Icon baut `python3 -I icon/bauen.py` aus einer Gerätezeichnung des Marklife-
+Handbuches (Herkunft und Lizenz in `icon/HERKUNFT.md`). Installiert liegt es als
+`~/.local/share/icons/hicolor/…/apps/labeldrucker.png`, der Menüeintrag heißt
+**Labeldrucker** und liegt in `~/.local/share/applications/labeldrucker.desktop`.
+Über die Verknüpfung gestartete Bilder landen direkt auf dem Etikett.
+
 ## Drucker anschließen
 
 **USB** – der Drucker erscheint als `/dev/usb/lp0`. Der Nutzer muss in der Gruppe
