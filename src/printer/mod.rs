@@ -1,5 +1,7 @@
-//! Der Weg zum Drucker. USB ist gebaut, Bluetooth kommt als zweite Umsetzung.
+//! Der Weg zum Drucker: USB über den Kernel-Treiber oder Bluetooth über
+//! die serielle Linie (RFCOMM).
 
+pub mod spp;
 pub mod usb;
 
 use std::io;

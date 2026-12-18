@@ -57,6 +57,8 @@ export component LabelApp inherits Window {
     in-out property <int> vorlage-index: -1;
     in property <string> verbindung: "USB – /dev/usb/lp0";
     in-out property <float> dichte: 2;
+    // wie viele Etiketten hintereinander vom Drucker kommen
+    in-out property <int> anzahl: 1;
     // Aussehen: 0 automatisch, 1 hell, 2 dunkel
     in-out property <int> schema: 0;
 
@@ -81,6 +83,9 @@ export component LabelApp inherits Window {
     callback objekt-text-neu;
     callback objekt-loeschen;
     callback text-zeile;
+    callback verbindung-umschalten;
+    // true heißt: der Drucker wird über Bluetooth gesprochen
+    in-out property <bool> ueber-bluetooth: false;
     callback groesse-zeile;
     // Rust setzt Ort und Maß eines Objekts; die Griffe rechnen nur die neuen Werte aus
     callback objekt-aendern(idx: int, x: float, y: float, w: float, h: float);
@@ -457,7 +462,10 @@ export component LabelApp inherits Window {
                 Rectangle { height: 1px; background: trennlinie; }
                 Text { text: "Verbindung"; font-size: 13px; color: text-zweit; }
                 Text { text: verbindung; font-size: 13px; color: Palette.foreground; }
-                Button { text: "auf Bluetooth umschalten"; }
+                Button {
+                    text: ueber-bluetooth ? "auf USB umschalten" : "auf Bluetooth umschalten";
+                    clicked => { verbindung-umschalten(); }
+                }
                 Button { text: "neu abfragen"; clicked => { neu-abfragen(); } }
 
                 Rectangle { height: 1px; background: trennlinie; }
@@ -474,8 +482,21 @@ export component LabelApp inherits Window {
                        font-size: 12px; color: text-zweit; }
 
                 Rectangle { height: 1px; background: trennlinie; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: "Anzahl"; font-size: 13px; color: text-zweit; }
+                    SpinBox {
+                        minimum: 1;
+                        maximum: 99;
+                        value <=> anzahl;
+                    }
+                    Rectangle { }
+                }
                 Button { text: "Etiketten kalibrieren"; clicked => { kalibrieren(); } }
-                Button { text: "Etikett drucken"; clicked => { drucken(); } }
+                Button {
+                    text: anzahl == 1 ? "Etikett drucken" : "\{anzahl} Etiketten drucken";
+                    clicked => { drucken(); }
+                }
                 Rectangle { }
                 Button { text: "Trennen"; }
             }

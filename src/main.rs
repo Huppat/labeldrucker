@@ -67,15 +67,50 @@ fn punkte_zu_pixels(daten: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-fn verbindung_offnen() -> Result<Usb, Box<dyn Error + Send + Sync>> {
-    Ok(Usb::oeffnen(&usb_pfad())?)
+/// An, wenn der Drucker über Bluetooth gesprochen wird; sonst USB.
+static UEBER_BLUETOOTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Die Adresse des gekoppelten Druckers: eine gesetzte LABELAPP_BT zuerst,
+/// sonst der gemerkte Rechner mit P15 im Namen (ohne den „_BLE"-Zusatz –
+/// über den läuft die serielle Linie nicht).
+fn bluetooth_adresse() -> Result<String, String> {
+    if let Some(adresse) = std::env::var_os("LABELAPP_BT") {
+        return Ok(adresse.to_string_lossy().to_string());
+    }
+    let lauf = std::process::Command::new("bluetoothctl")
+        .arg("devices")
+        .output()
+        .map_err(|_| "bluetoothctl konnte nicht gestartet werden".to_string())?;
+    for zeile in String::from_utf8_lossy(&lauf.stdout).lines() {
+        let teile: Vec<&str> = zeile.splitn(3, ' ').collect();
+        if teile.len() == 3
+            && teile[0] == "Device"
+            && teile[2].contains("P15")
+            && !teile[2].contains("_BLE")
+        {
+            return Ok(teile[1].to_string());
+        }
+    }
+    Err("kein gekoppelter P15 gefunden – erst koppeln: bluetoothctl, dann scan on und pair <Adresse>".into())
+}
+
+fn verbindung_offnen() -> Result<Box<dyn Verbindung + Send>, Box<dyn Error + Send + Sync>> {
+    if UEBER_BLUETOOTH.load(std::sync::atomic::Ordering::Relaxed) {
+        let adresse = bluetooth_adresse()?;
+        Ok(Box::new(printer::spp::Spp::oeffnen(&adresse, 1)?))
+    } else {
+        Ok(Box::new(Usb::oeffnen(&usb_pfad())?))
+    }
 }
 
 fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
+    if argumente.iter().any(|a| a == "--bluetooth") {
+        UEBER_BLUETOOTH.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let mut verbindung = verbindung_offnen()?;
     match argumente[0].as_str() {
         "info" => {
-            let info = device::info(&mut verbindung)?;
+            let info = device::info(&mut *verbindung)?;
             println!("Modell       {}", leere_fallback(&info.modell));
             println!("Firmware     {}", leere_fallback(&info.firmware));
             println!("Boot         {}", leere_fallback(&info.boot));
@@ -96,7 +131,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
             );
         }
         "status" => {
-            let status = device::zustand(&mut verbindung)?;
+            let status = device::zustand(&mut *verbindung)?;
             println!("{}  (Roh: {})", status.zustand.text(), status.roh());
         }
         "testdruck" => {
@@ -104,7 +139,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
             let stufe = argumente.get(2).and_then(|a| a.parse().ok()).unwrap_or(2);
             let (breite, hoehe) = commands::etikett_punkte(ETIKETT_LAENGE_MM, ETIKETT_BREITE_MM);
             let karte = render::test_karte(breite, hoehe);
-            drucken(&mut verbindung, &karte.daten, anzahl, stufe)?;
+            drucken(&mut *verbindung, &karte.daten, anzahl, stufe)?;
             println!(
                 "{anzahl} Etikett(en) {breite} x {hoehe} Punkt Testkarte, Stufe {stufe}, {}",
                 verbindung.bezeichnung()
@@ -129,7 +164,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
                 },
             )
             .map_err(|meldung| -> Box<dyn Error + Send + Sync> { meldung.into() })?;
-            drucken(&mut verbindung, &raster.daten, 1, stufe)?;
+            drucken(&mut *verbindung, &raster.daten, 1, stufe)?;
             println!(
                 "1 Etikett {breite} x {hoehe} Punkt mit {pfad}, Stufe {stufe}, {}",
                 verbindung.bezeichnung()
@@ -202,7 +237,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
             schirm.senkrecht(0, 0, schirm_hoehe, 12);
             let nach_rechts = argumente.get(1).map(|a| a != "links").unwrap_or(true);
             let druck = schirm.gedreht(nach_rechts);
-            drucken(&mut verbindung, &druck.daten, 1, 2)?;
+            drucken(&mut *verbindung, &druck.daten, 1, 2)?;
             println!(
                 "Merkblatt gedruckt (Drehung {}), Stufe 2",
                 if nach_rechts { "nach rechts" } else { "nach links" }
@@ -247,7 +282,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
                 stelle += 1;
             }
             if vorspann.is_empty() {
-                drucken(&mut verbindung, &karte.daten, anzahl, 2)?;
+                drucken(&mut *verbindung, &karte.daten, anzahl, 2)?;
             } else {
                 // dieselbe Folge wie device::drucke, nur mit dem Zusatzbefehl
                 verbindung.leeren()?;
@@ -287,7 +322,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
                 kamm.waagerecht(0, breite, mm * 8, dick);
                 kamm.waagerecht(0, breite, hoehe - mm * 8 - dick, dick);
             }
-            drucken(&mut verbindung, &kamm.daten, 1, 2)?;
+            drucken(&mut *verbindung, &kamm.daten, 1, 2)?;
             println!(
                 "Kamm gedruckt {breite} x {hoehe} Punkt: je vier Linien im Millimeterabstand                  an allen vier Kanten, die äußerste drei Punkt dick"
             );
@@ -302,7 +337,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
 
 /// Sendet denselben Raster mehrfach in der verifizierten Reihenfolge.
 fn drucken(
-    verbindung: &mut Usb,
+    verbindung: &mut dyn Verbindung,
     raster: &[u8],
     anzahl: usize,
     stufe: u8,
@@ -509,10 +544,11 @@ fn text_zeile_neu(fenster: &LabelApp) {
 /// Die Höhe aus der Zeile oben auf das gewählte Textfeld anwenden.
 fn groesse_zeile_neu(fenster: &LabelApp) {
     let stelle = fenster.get_gewaehlt();
+    let groesse = fenster.get_zeile_hoehe() as f32;
+    einstellungen_speichern(fenster);
     if stelle < 0 {
         return;
     }
-    let groesse = fenster.get_zeile_hoehe() as f32;
     objekt_zeile_aendern(fenster, stelle as usize, |objekt| {
         if objekt.typ != 1 {
             return;
@@ -594,7 +630,7 @@ fn oberflaeche(argumente: &[String]) -> Result<(), slint::PlatformError> {
     let fenster = LabelApp::new()?;
     fenster.show()?;
     verdrahten(&fenster);
-    schrift_anfang(&fenster);
+    einstellungen_laden(&fenster);
     anfangs_objekte(&fenster);
 
     // Ein Dateipfad als Argument legt ein neues Bildviereck aufs Etikett.
@@ -634,6 +670,9 @@ fn anfangs_objekte(fenster: &LabelApp) {
 fn verdrahten(fenster: &LabelApp) {
     let schwach = fenster.as_weak();
     fenster.on_neu_abfragen(move || gerat_abfragen(schwach.clone()));
+
+    let schwach = fenster.as_weak();
+    fenster.on_verbindung_umschalten(move || verbindung_umschalten(schwach.clone()));
 
     let schwach = fenster.as_weak();
     fenster.on_drucken(move || drucken_aus_der_flaeche(schwach.clone()));
@@ -725,6 +764,7 @@ fn schrift_waehlen(schwach: slint::Weak<LabelApp>) {
             fenster.set_schrift_datei(gewaehlt.pfad.to_string_lossy().as_ref().into());
             fenster.set_schrift_name(gewaehlt.familie.as_str().into());
             fenster.set_hinweis(format!("Schrift: {}", gewaehlt.familie).as_str().into());
+            einstellungen_speichern(&fenster);
             // das gewählte Textfeld sofort umstellen
             let stelle = fenster.get_gewaehlt();
             if stelle >= 0 {
@@ -752,22 +792,84 @@ fn schrift_waehlen(schwach: slint::Weak<LabelApp>) {
     }
 }
 
-/// Die Standardschrift des Rechners einsetzen, damit von Anfang an Text dasteht.
-fn schrift_anfang(fenster: &LabelApp) {
-    let Some(schrift) = schriften::standard_schrift() else {
-        fenster.set_hinweis("keine Schrift auf diesem Rechner gefunden".into());
-        return;
+/// Was die App sich über den Start hinaus merkt: Schrift, Schriftgröße,
+/// Drucktiefe und ob Bluetooth gebraucht wird. Beim Start wieder einsetzen;
+/// fehlt die Datei oder die gemerkte Schrift, gilt der Rechnerstandard.
+fn einstellungen_laden(fenster: &LabelApp) {
+    let gemerkt = vorlagen::lesen("einstellungen").unwrap_or_default();
+    if let Some(stufe) = gemerkt.get("dichte").and_then(|d| d.parse::<f32>().ok()) {
+        fenster.set_dichte(stufe);
+    }
+    if let Some(hoehe) = gemerkt.get("zeile_hoehe").and_then(|h| h.parse::<i32>().ok()) {
+        fenster.set_zeile_hoehe(hoehe);
+    }
+    let bluetooth = gemerkt.get("ueber_bluetooth").map(|b| b == "ja").unwrap_or(false);
+    UEBER_BLUETOOTH.store(bluetooth, std::sync::atomic::Ordering::Relaxed);
+    fenster.set_ueber_bluetooth(bluetooth);
+
+    let datei = PathBuf::from(gemerkt.get("schrift_datei").cloned().unwrap_or_default());
+    let schrift = if datei.is_file() {
+        Some(schriften::AusgewaehlteSchrift {
+            familie: schriften::familienname(&datei),
+            pfad: datei,
+        })
+    } else {
+        schriften::standard_schrift()
     };
-    fenster.set_schrift_datei(schrift.pfad.to_string_lossy().as_ref().into());
-    fenster.set_schrift_name(schrift.familie.as_str().into());
+    match schrift {
+        Some(schrift) => {
+            fenster.set_schrift_datei(schrift.pfad.to_string_lossy().as_ref().into());
+            fenster.set_schrift_name(schrift.familie.as_str().into());
+        }
+        None => fenster.set_hinweis("keine Schrift auf diesem Rechner gefunden".into()),
+    }
+}
+
+/// Die Einstellungen neu aufschreiben – nach jeder Änderung, die eine ist.
+fn einstellungen_speichern(fenster: &LabelApp) {
+    let felder: Vec<(String, String)> = vec![
+        ("schrift_datei".to_string(), fenster.get_schrift_datei().to_string()),
+        ("schrift_name".to_string(), fenster.get_schrift_name().to_string()),
+        ("zeile_hoehe".to_string(), fenster.get_zeile_hoehe().to_string()),
+        ("dichte".to_string(), fenster.get_dichte().to_string()),
+        (
+            "ueber_bluetooth".to_string(),
+            if UEBER_BLUETOOTH.load(std::sync::atomic::Ordering::Relaxed) {
+                "ja".to_string()
+            } else {
+                "nein".to_string()
+            },
+        ),
+    ];
+    let _ = vorlagen::speichere("einstellungen", &felder);
+}
+
+/// Zwischen USB und Bluetooth umschalten und den Drucker neu abfragen.
+fn verbindung_umschalten(schwach: slint::Weak<LabelApp>) {
+    let Some(fenster) = schwach.upgrade() else { return };
+    let neu = !UEBER_BLUETOOTH.load(std::sync::atomic::Ordering::Relaxed);
+    UEBER_BLUETOOTH.store(neu, std::sync::atomic::Ordering::Relaxed);
+    fenster.set_ueber_bluetooth(neu);
+    if neu {
+        match bluetooth_adresse() {
+            Ok(adresse) => fenster.set_hinweis(
+                format!("Bluetooth aktiv: {adresse}").as_str().into(),
+            ),
+            Err(meldung) => fenster.set_hinweis(meldung.as_str().into()),
+        }
+    } else {
+        fenster.set_hinweis(format!("USB wieder aktiv: {}", usb_pfad()).as_str().into());
+    }
+    einstellungen_speichern(&fenster);
+    gerat_abfragen(schwach.clone());
 }
 
 fn gerat_abfragen(schwach: slint::Weak<LabelApp>) {
     std::thread::spawn(move || {
         let ergebnis = (|| -> Result<_, Box<dyn Error + Send + Sync>> {
             let mut verbindung = verbindung_offnen()?;
-            let info = device::info(&mut verbindung)?;
-            let status = device::zustand(&mut verbindung)?;
+            let info = device::info(&mut *verbindung)?;
+            let status = device::zustand(&mut *verbindung)?;
             Ok((verbindung.bezeichnung(), info, status))
         })();
         let schwach = schwach.clone();
@@ -818,6 +920,7 @@ fn gerat_abfragen(schwach: slint::Weak<LabelApp>) {
 fn drucken_aus_der_flaeche(schwach: slint::Weak<LabelApp>) {
     let Some(fenster) = schwach.upgrade() else { return };
     let stufe = fenster.get_dichte() as u8;
+    let anzahl = fenster.get_anzahl().max(1) as usize;
     let objekte = objekte_holen(&fenster);
 
     // Was über das Etikett hinausragt, fehlt auf dem Druck; das sagen wir dazu.
@@ -886,7 +989,9 @@ fn drucken_aus_der_flaeche(schwach: slint::Weak<LabelApp>) {
             return;
         }
     };
+    einstellungen_speichern(&fenster);
 
+    let raster_kopie = raster.clone();
     std::thread::spawn(move || {
         let ergebnis = (|| -> Result<_, Box<dyn Error + Send + Sync>> {
             let mut verbindung = verbindung_offnen()?;
@@ -895,7 +1000,8 @@ fn drucken_aus_der_flaeche(schwach: slint::Weak<LabelApp>) {
                 hoehe,
                 stufe,
             };
-            device::drucke(&mut verbindung, &auftrag, &[raster]).map_err(Into::into)
+            device::drucke(&mut *verbindung, &auftrag, &vec![raster_kopie; anzahl])
+                .map_err(Into::into)
         })();
         let meldung = match ergebnis {
             Ok(anzahl) => format!(
@@ -916,7 +1022,7 @@ fn kalibrieren(schwach: slint::Weak<LabelApp>) {
     std::thread::spawn(move || {
         let ergebnis = (|| -> Result<_, Box<dyn Error + Send + Sync>> {
             let mut verbindung = verbindung_offnen()?;
-            device::kalibrieren(&mut verbindung).map_err(Into::into)
+            device::kalibrieren(&mut *verbindung).map_err(Into::into)
         })();
         let meldung = match ergebnis {
             Ok(()) => "Positionserkennung angestoßen".to_string(),

@@ -34,6 +34,8 @@ pub fn liste() -> Vec<String> {
             }
             pfad.file_stem()
                 .map(|name| name.to_string_lossy().to_string())
+                // die Einstellungsdatei wohnt mit im Ordner, ist aber keine Vorlage
+                .filter(|name| name != "einstellungen")
         })
         .collect();
     namen.sort();
