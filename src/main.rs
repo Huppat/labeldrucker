@@ -294,14 +294,23 @@ fn punktbild(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
             };
             let ausgang = argumente.get(2).cloned().unwrap_or_else(|| "vorschau.png".to_string());
             let (schirm_breite, schirm_hoehe) = schirmmaße();
+            // Die vier Stellen hinter dem Bild sind nur Zahlen; sonst fängt hier
+            // schon der erste Schalter an und das Bild füllt das ganze Etikett.
             let platz = match (argumente.get(3), argumente.get(4), argumente.get(5), argumente.get(6)) {
-                (Some(x), Some(y), Some(b), Some(h)) => render::Bildplatz {
-                    pfad: PathBuf::from(pfad),
-                    x_mm: x.parse()?,
-                    y_mm: y.parse()?,
-                    breite_mm: b.parse()?,
-                    hoehe_mm: h.parse()?,
-                },
+                (Some(x), Some(y), Some(b), Some(h))
+                    if x.parse::<f32>().is_ok()
+                        && y.parse::<f32>().is_ok()
+                        && b.parse::<f32>().is_ok()
+                        && h.parse::<f32>().is_ok() =>
+                {
+                    render::Bildplatz {
+                        pfad: PathBuf::from(pfad),
+                        x_mm: x.parse()?,
+                        y_mm: y.parse()?,
+                        breite_mm: b.parse()?,
+                        hoehe_mm: h.parse()?,
+                    }
+                }
                 _ => render::Bildplatz {
                     pfad: PathBuf::from(pfad),
                     x_mm: 0.0,
@@ -319,6 +328,14 @@ fn punktbild(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
                 let groesse: f32 = flag(&argumente, "--groesse")
                     .unwrap_or("6".into())
                     .parse()?;
+                // Ein geschriebener Backslash-n in der Shell wird zum Umbruch
+                let text = text.replace("\\n", "\n");
+                let faktor: f32 = flag(&argumente, "--breite")
+                    .unwrap_or("1".into())
+                    .parse()?;
+                let ausrichtung: i32 = flag(&argumente, "--ausrichtung")
+                    .unwrap_or("0".into())
+                    .parse()?;
                 render::text_auf_etikett(
                     &mut schirm,
                     &render::Textplatz {
@@ -327,6 +344,8 @@ fn punktbild(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
                         x_mm: 2.0,
                         y_mm: 2.0,
                         hoehe_mm: groesse,
+                        breite_faktor: faktor,
+                        ausrichtung,
                     },
                     commands::PUNKTE_PRO_MM as f32,
                 )
@@ -468,7 +487,13 @@ fn objekt_zeile_aendern(
 const VORSCHAU_PUNKTE_PRO_MM: f32 = 24.0;
 
 /// Ein Text in Bild und Maß (Millimeter auf dem Schirm) umwandeln.
-fn text_bild(inhalt: &str, schrift_datei: &str, groesse_mm: f32) -> (slint::Image, f32, f32) {
+fn text_bild(
+    inhalt: &str,
+    schrift_datei: &str,
+    groesse_mm: f32,
+    breite_faktor: f32,
+    ausrichtung: i32,
+) -> (slint::Image, f32, f32) {
     if inhalt.is_empty() || schrift_datei.is_empty() {
         return (slint::Image::default(), 0.0, groesse_mm);
     }
@@ -478,6 +503,8 @@ fn text_bild(inhalt: &str, schrift_datei: &str, groesse_mm: f32) -> (slint::Imag
         x_mm: 0.0,
         y_mm: 0.0,
         hoehe_mm: groesse_mm,
+        breite_faktor,
+        ausrichtung,
     };
     match render::text_vorschau(&platz, VORSCHAU_PUNKTE_PRO_MM) {
         Ok(vorschau) => {
@@ -494,6 +521,38 @@ fn text_bild(inhalt: &str, schrift_datei: &str, groesse_mm: f32) -> (slint::Imag
         }
         Err(_) => (slint::Image::default(), 0.0, groesse_mm),
     }
+}
+
+/// Ein Textfeld neu zeichnen: Bild, Breite und Höhe aus Inhalt, Schrifthöhe,
+/// Breitenfaktor und Ausrichtung.
+fn text_zeichnen(objekt: &mut EtikettObjekt) {
+    let (bild, breite, hoehe) = text_bild(
+        &objekt.inhalt.to_string(),
+        &objekt.datei.to_string(),
+        objekt.hoehe_mm,
+        objekt.breite_faktor,
+        objekt.ausrichtung,
+    );
+    objekt.bild = bild;
+    objekt.w = breite;
+    objekt.h = hoehe;
+}
+
+/// Die Breite, die der Inhalt bei der eingestellten Schrifthöhe von der Schrift
+/// her hätte – der Nenner für den Breitenfaktor.
+fn naturliche_breite(objekt: &EtikettObjekt) -> Option<f32> {
+    let platz = render::Textplatz {
+        pfad: PathBuf::from(objekt.datei.to_string()),
+        inhalt: objekt.inhalt.to_string(),
+        x_mm: 0.0,
+        y_mm: 0.0,
+        hoehe_mm: objekt.hoehe_mm,
+        breite_faktor: 1.0,
+        ausrichtung: 0,
+    };
+    render::text_mass(&platz, commands::PUNKTE_PRO_MM as f32)
+        .map(|(breite, _)| breite)
+        .ok()
 }
 
 /// Ein Punktraster als Bild für den Schirm: schwarz auf weiß.
@@ -597,6 +656,8 @@ fn code_neu(fenster: &LabelApp, typ: i32) {
         inhalt: inhalt.into(),
         hoehe_mm: feld_hoehe,
         symbole: symbologie,
+        breite_faktor: 1.0,
+        ausrichtung: 0,
         bild,
     });
     let stelle = objekte.len() as i32 - 1;
@@ -647,6 +708,8 @@ fn objekt_bild_neu(fenster: &LabelApp) {
         inhalt: "".into(),
         hoehe_mm: 0.0,
         symbole: 0,
+        breite_faktor: 1.0,
+        ausrichtung: 0,
         bild: slint::Image::default(),
     });
     let stelle = objekte.len() as i32 - 1;
@@ -655,13 +718,19 @@ fn objekt_bild_neu(fenster: &LabelApp) {
     fenster.set_hinweis("Grafik auf das leere Viereck ziehen".into());
 }
 
-/// Ein einzeiliges Textfeld dazu; mehrere Zeilen erreicht man mit mehreren Feldern.
+/// Ein Textfeld dazu; Umbrüche im Inhalt setzen weitere Zeilen untereinander.
 fn objekt_text_neu(fenster: &LabelApp) {
     let schrift_datei = fenster.get_schrift_datei().to_string();
     let schrift_name = fenster.get_schrift_name().to_string();
     let groesse = fenster.get_zeile_hoehe() as f32;
     let inhalt = "Neuer Text".to_string();
-    let (bild, breite, hoehe) = text_bild(&inhalt, &schrift_datei, groesse);
+    let (bild, breite, hoehe) = text_bild(
+        &inhalt,
+        &schrift_datei,
+        groesse,
+        1.0,
+        fenster.get_zeile_ausrichtung(),
+    );
     let mut objekte = objekte_holen(fenster);
     let (x, y) = neuer_ort(&objekte);
     objekte.push(EtikettObjekt {
@@ -675,6 +744,8 @@ fn objekt_text_neu(fenster: &LabelApp) {
         inhalt: inhalt.into(),
         hoehe_mm: groesse,
         symbole: 0,
+        breite_faktor: 1.0,
+        ausrichtung: 0,
         bild,
     });
     let stelle = objekte.len() as i32 - 1;
@@ -711,14 +782,7 @@ fn text_zeile_neu(fenster: &LabelApp) {
         match objekt.typ {
             1 => {
                 objekt.inhalt = inhalt.as_str().into();
-                let (bild, breite, hoehe) = text_bild(
-                    &objekt.inhalt.to_string(),
-                    &objekt.datei.to_string(),
-                    objekt.hoehe_mm,
-                );
-                objekt.bild = bild;
-                objekt.w = breite;
-                objekt.h = hoehe;
+                text_zeichnen(objekt);
             }
             2 | 3 => {
                 // Auch ein Inhalt, der gerade keinen Code ergibt, bleibt stehen:
@@ -745,14 +809,7 @@ fn groesse_zeile_neu(fenster: &LabelApp) {
         match objekt.typ {
             1 => {
                 objekt.hoehe_mm = groesse;
-                let (bild, breite, hoehe) = text_bild(
-                    &objekt.inhalt.to_string(),
-                    &objekt.datei.to_string(),
-                    groesse,
-                );
-                objekt.bild = bild;
-                objekt.w = breite;
-                objekt.h = hoehe;
+                text_zeichnen(objekt);
             }
             2 | 3 => {
                 objekt.hoehe_mm = groesse;
@@ -766,6 +823,24 @@ fn groesse_zeile_neu(fenster: &LabelApp) {
             }
             _ => {}
         }
+    });
+}
+
+/// Die Zeilenausrichtung durchschalten: links, mittig, rechts.
+fn ausrichtung_zeile_neu(fenster: &LabelApp) {
+    let neu = (fenster.get_zeile_ausrichtung() + 1) % 3;
+    fenster.set_zeile_ausrichtung(neu);
+    einstellungen_speichern(fenster);
+    let stelle = fenster.get_gewaehlt();
+    if stelle < 0 {
+        return;
+    }
+    objekt_zeile_aendern(fenster, stelle as usize, |objekt| {
+        if objekt.typ != 1 {
+            return;
+        }
+        objekt.ausrichtung = neu;
+        text_zeichnen(objekt);
     });
 }
 
@@ -839,6 +914,8 @@ fn bild_ablegen(fenster: &LabelApp, pfad: &Path, x_mm: f32, y_mm: f32) {
                 inhalt: "".into(),
                 hoehe_mm: 0.0,
                 symbole: 0,
+                breite_faktor: 1.0,
+                ausrichtung: 0,
                 bild,
             });
             let stelle = objekte.len() as i32 - 1;
@@ -877,14 +954,7 @@ fn anfangs_objekte(fenster: &LabelApp) {
             objekt.inhalt = "Etikett".into();
             objekt.x = 16.0;
             objekt.y = 4.0;
-            let (bild, breite, hoehe) = text_bild(
-                "Etikett",
-                &objekt.datei.to_string(),
-                objekt.hoehe_mm,
-            );
-            objekt.bild = bild;
-            objekt.w = breite;
-            objekt.h = hoehe;
+            text_zeichnen(objekt);
         }
         objekte_setzen(fenster, &objekte);
         fenster.set_gewaehlt(0);
@@ -972,6 +1042,13 @@ fn verdrahten(fenster: &LabelApp) {
     });
 
     let schwach = fenster.as_weak();
+    fenster.on_ausrichtung_zeile(move || {
+        if let Some(fenster) = schwach.upgrade() {
+            ausrichtung_zeile_neu(&fenster);
+        }
+    });
+
+    let schwach = fenster.as_weak();
     fenster.on_objekt_loeschen(move || {
         if let Some(fenster) = schwach.upgrade() {
             objekt_loeschen(&fenster);
@@ -1010,6 +1087,21 @@ fn verdrahten(fenster: &LabelApp) {
                     fenster.set_hinweis(meldung.as_str().into());
                 }
             }
+            // Beim Textfeld zieht der seitliche Griff die Breite, ohne die
+            // Buchstabenhöhe zu ändern: gemerkt wird das Verhältnis zur
+            // gewachsenen Breite. Der obere und untere Griff skaliert die
+            // Schrifthöhe, die Ecke beides.
+            if objekt.typ == 1 {
+                if objekt.h > 0.5 && hoehe > 0.5 {
+                    objekt.hoehe_mm = (objekt.hoehe_mm * (hoehe / objekt.h)).clamp(1.0, 20.0);
+                }
+                if let Some(natuerlich) = naturliche_breite(objekt) {
+                    if natuerlich > 0.1 && breite > 0.5 {
+                        objekt.breite_faktor = (breite / natuerlich).clamp(0.2, 5.0);
+                    }
+                }
+                text_zeichnen(objekt);
+            }
         });
     });
 }
@@ -1034,14 +1126,7 @@ fn schrift_waehlen(schwach: slint::Weak<LabelApp>) {
                         1 => {
                             objekt.datei = pfad.as_str().into();
                             objekt.schrift_name = familie.as_str().into();
-                            let (bild, breite, hoehe) = text_bild(
-                                &objekt.inhalt.to_string(),
-                                &objekt.datei.to_string(),
-                                objekt.hoehe_mm,
-                            );
-                            objekt.bild = bild;
-                            objekt.w = breite;
-                            objekt.h = hoehe;
+                            text_zeichnen(objekt);
                         }
                         // Ein Barcode braucht die Schrift für seine lesbare Zeile
                         3 => {
@@ -1075,6 +1160,9 @@ fn einstellungen_laden(fenster: &LabelApp) {
     if let Some(art) = gemerkt.get("symbologie").and_then(|s| s.parse::<i32>().ok()) {
         fenster.set_zeile_symbole(art);
     }
+    if let Some(art) = gemerkt.get("ausrichtung").and_then(|a| a.parse::<i32>().ok()) {
+        fenster.set_zeile_ausrichtung(art);
+    }
     let bluetooth = gemerkt.get("ueber_bluetooth").map(|b| b == "ja").unwrap_or(false);
     UEBER_BLUETOOTH.store(bluetooth, std::sync::atomic::Ordering::Relaxed);
     fenster.set_ueber_bluetooth(bluetooth);
@@ -1104,6 +1192,7 @@ fn einstellungen_speichern(fenster: &LabelApp) {
         ("schrift_name".to_string(), fenster.get_schrift_name().to_string()),
         ("zeile_hoehe".to_string(), fenster.get_zeile_hoehe().to_string()),
         ("symbologie".to_string(), fenster.get_zeile_symbole().to_string()),
+        ("ausrichtung".to_string(), fenster.get_zeile_ausrichtung().to_string()),
         ("dichte".to_string(), fenster.get_dichte().to_string()),
         (
             "ueber_bluetooth".to_string(),
@@ -1240,6 +1329,8 @@ fn drucken_aus_der_flaeche(schwach: slint::Weak<LabelApp>) {
                         x_mm: objekt.x,
                         y_mm: objekt.y,
                         hoehe_mm: objekt.hoehe_mm,
+                        breite_faktor: objekt.breite_faktor,
+                        ausrichtung: objekt.ausrichtung,
                     },
                     commands::PUNKTE_PRO_MM as f32,
                 )?,
@@ -1387,6 +1478,8 @@ fn vorlage_speichern(schwach: slint::Weak<LabelApp>) {
             (format!("objekt{stelle}_inhalt"), objekt.inhalt.to_string()),
             (format!("objekt{stelle}_hoehe"), objekt.hoehe_mm.to_string()),
             (format!("objekt{stelle}_symbole"), objekt.symbole.to_string()),
+            (format!("objekt{stelle}_breite"), objekt.breite_faktor.to_string()),
+            (format!("objekt{stelle}_ausrichtung"), objekt.ausrichtung.to_string()),
         ]);
     }
     match vorlagen::speichere(&name, &felder) {
@@ -1443,13 +1536,15 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                         let inhalt = hol("inhalt");
                         let hoehe_mm: f32 = hol("hoehe").parse().unwrap_or(5.0);
                         let symbologie: i32 = hol("symbole").parse().unwrap_or(0);
+                        let breite_faktor: f32 = hol("breite").parse().unwrap_or(1.0);
+                        let ausrichtung: i32 = hol("ausrichtung").parse().unwrap_or(0);
                         let (bild, w, h) = if typ == 0 {
                             match bild_geometrie(Path::new(&datei)) {
                                 Ok((bild, _)) => (bild, w, h),
                                 Err(_) => (slint::Image::default(), w, h),
                             }
                         } else if typ == 1 {
-                            text_bild(&inhalt, &datei, hoehe_mm)
+                            text_bild(&inhalt, &datei, hoehe_mm, breite_faktor, ausrichtung)
                         } else {
                             // Der Code wird gleich aus seinem Inhalt gezeichnet
                             (slint::Image::default(), w, h)
@@ -1465,6 +1560,8 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                             inhalt: inhalt.into(),
                             hoehe_mm,
                             symbole: symbologie,
+                            breite_faktor,
+                            ausrichtung,
                             bild,
                         });
                         if typ == 2 || typ == 3 {
@@ -1496,6 +1593,8 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                                     inhalt: "".into(),
                                     hoehe_mm: 0.0,
                                     symbole: 0,
+                                    breite_faktor: 1.0,
+                                    ausrichtung: 0,
                                     bild,
                                 });
                             }
@@ -1512,7 +1611,7 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                             .cloned()
                             .unwrap_or_else(|| fenster.get_schrift_name().to_string());
                         let hoehe_mm = dezimal(&felder, "text_hoehe").unwrap_or(5.0);
-                        let (bild, w, h) = text_bild(&inhalt, &datei, hoehe_mm);
+                        let (bild, w, h) = text_bild(&inhalt, &datei, hoehe_mm, 1.0, 0);
                         objekte.push(EtikettObjekt {
                             typ: 1,
                             x: dezimal(&felder, "text_x").unwrap_or(16.0),
@@ -1524,6 +1623,8 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                             inhalt: inhalt.into(),
                             hoehe_mm,
                             symbole: 0,
+                            breite_faktor: 1.0,
+                            ausrichtung: 0,
                             bild,
                         });
                     }

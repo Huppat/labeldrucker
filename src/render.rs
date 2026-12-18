@@ -150,28 +150,42 @@ pub fn bild_auf_etikett(raster: &mut Raster, platz: &Bildplatz) -> Result<(), St
 }
 
 /// Schrift auf dem Etikett: Datei, Text, Ort und Schrifthöhe in Millimetern.
+///
+/// Umbrüche im Inhalt setzen neue Zeilen. `breite_faktor` zieht die Zeilen in der
+/// Waagerechten zusammen oder auseinander (1,0 = gewachsene Schriftform), ohne die
+/// Buchstabenhöhe anzufassen. `ausrichtung` steht 0 = links, 1 = mittig, 2 = rechts,
+/// bezogen auf die längste Zeile.
 pub struct Textplatz {
     pub pfad: std::path::PathBuf,
     pub inhalt: String,
     pub x_mm: f32,
     pub y_mm: f32,
     pub hoehe_mm: f32,
+    pub breite_faktor: f32,
+    pub ausrichtung: i32,
 }
 
-/// Schrift in Punkte umwandeln. `punkte_pro_mm` ist 8 für den Druck; für die
-/// Vorschau auf dem Schirm nimmt man den Zoom.
-pub fn text_auf_etikett(
-    raster: &mut Raster,
-    platz: &Textplatz,
-    punkte_pro_mm: f32,
-) -> Result<(), String> {
-    let schrift = crate::schriften::lade_schrift(&platz.pfad)?;
-    let groesse = (platz.hoehe_mm * punkte_pro_mm).max(1.0);
-    let skaliert = schrift.as_scaled(groesse);
+/// Zeilenhöhe im Verhältnis zur Schrifthöhe.
+const ZEILEN_HOEHE: f32 = 1.15;
+/// Platz für Unterlängen (g, p, q, …) unter der Grundlinie.
+const UNTER_LAENGE: f32 = 0.35;
 
-    let mut x = platz.x_mm * punkte_pro_mm;
-    let grundlinie = platz.y_mm * punkte_pro_mm + groesse;
-    for buchstabe in platz.inhalt.chars() {
+/// Eine Zeile Schrift in Abdeckungsgrade von 0,0 bis 1,0 wandeln – in der
+/// gewachsenen Breite der Schrift.
+fn zeile_abdecken(schrift: &ab_glyph::FontArc, text: &str, groesse: f32) -> (u32, u32, Vec<f32>) {
+    let skaliert = schrift.as_scaled(groesse);
+    let breite = text
+        .chars()
+        .map(|buchstabe| skaliert.h_advance(skaliert.glyph_id(buchstabe)))
+        .sum::<f32>()
+        .ceil()
+        .max(1.0) as u32
+        + 2;
+    let hoehe = (groesse * (1.0 + UNTER_LAENGE)).ceil().max(1.0) as u32 + 2;
+    let mut feld = vec![0f32; (breite * hoehe) as usize];
+    let mut x = 1.0f32;
+    let grundlinie = groesse + 1.0;
+    for buchstabe in text.chars() {
         let kennung = schrift.glyph_id(buchstabe);
         let glyph = kennung.with_scale_and_position(groesse, ab_glyph::point(x, grundlinie));
         x += skaliert.h_advance(kennung);
@@ -181,15 +195,105 @@ pub fn text_auf_etikett(
             let kasten = umriss.px_bounds();
             let (links, oben) = (kasten.min.x.floor() as i32, kasten.min.y.floor() as i32);
             umriss.draw(|px, py, deckkraft| {
-                if deckkraft <= 0.5 {
+                let (x, y) = (links + px as i32, oben + py as i32);
+                if x < 0 || y < 0 || x as u32 >= breite || y as u32 >= hoehe || deckkraft <= 0.0 {
                     return;
                 }
-                let x = links + px as i32;
-                let y = oben + py as i32;
-                if x >= 0 && y >= 0 {
-                    raster.schwarz(x as u16, y as u16);
-                }
+                let stelle = (y as u32 * breite + x as u32) as usize;
+                feld[stelle] = feld[stelle].max(deckkraft);
             });
+        }
+    }
+    (breite, hoehe, feld)
+}
+
+/// Das Zeilenbild in der Waagerechten auf `faktor` seiner Breite ziehen. Linear
+/// abgetastet, damit dünne Striche beim Stauchen nicht verschwinden und beim
+/// Strecken keine Lücken reißen.
+fn breite_ziehen(breite: u32, hoehe: u32, feld: &[f32], faktor: f32) -> (u32, Vec<f32>) {
+    let faktor = if faktor.is_finite() { faktor.clamp(0.2, 5.0) } else { 1.0 };
+    if (faktor - 1.0).abs() < 0.001 {
+        return (breite, feld.to_vec());
+    }
+    let ziel = ((breite as f32 * faktor).round() as u32).max(1);
+    let mut neu = vec![0f32; (ziel * hoehe) as usize];
+    for y in 0..hoehe {
+        for x in 0..ziel {
+            let quelle = x as f32 / faktor;
+            let links = quelle.floor() as usize;
+            let rechts = (links + 1).min(breite as usize - 1);
+            let anteil = quelle - links as f32;
+            let unten = (y * breite) as usize;
+            neu[(y * ziel) as usize + x as usize] = feld[unten + links] * (1.0 - anteil)
+                + feld[unten + rechts] * anteil;
+        }
+    }
+    (ziel, neu)
+}
+
+/// Alle Zeilen des Inhalts gerastert und in der Breite gezogen. Gibt die Bilder,
+/// ihr gemeinsames Maß in Punkten und die Zeilenhöhe in Punkten zurück.
+fn text_bilder(
+    schrift: &ab_glyph::FontArc,
+    platz: &Textplatz,
+    punkte_pro_mm: f32,
+) -> (u32, u32, u32, Vec<(u32, u32, Vec<f32>)>) {
+    let groesse = (platz.hoehe_mm * punkte_pro_mm).max(1.0);
+    let zeilen_hoehe = (groesse * ZEILEN_HOEHE).round().max(1.0) as u32;
+    let zeilen: Vec<(u32, u32, Vec<f32>)> = platz
+        .inhalt
+        .split('\n')
+        .map(|zeile| {
+            let (breite, hoehe, feld) = zeile_abdecken(schrift, zeile, groesse);
+            let (breite, feld) = breite_ziehen(breite, hoehe, &feld, platz.breite_faktor);
+            (breite, hoehe, feld)
+        })
+        .collect();
+    let breite = zeilen.iter().map(|zeile| zeile.0).max().unwrap_or(1);
+    let hoehe = zeilen_hoehe * (zeilen.len() as u32 - 1)
+        + zeilen.iter().map(|zeile| zeile.1).max().unwrap_or(1);
+    (breite, hoehe, zeilen_hoehe, zeilen)
+}
+
+/// Das Maß eines Textbildes in Millimetern – für die Feldgröße auf dem Schirm.
+pub fn text_mass(platz: &Textplatz, punkte_pro_mm: f32) -> Result<(f32, f32), String> {
+    let schrift = crate::schriften::lade_schrift(&platz.pfad)?;
+    let (breite, hoehe, _, _) = text_bilder(&schrift, platz, punkte_pro_mm);
+    Ok((
+        breite as f32 / punkte_pro_mm,
+        hoehe as f32 / punkte_pro_mm,
+    ))
+}
+
+/// Schrift in Punkte umwandeln und aufs Raster setzen. `punkte_pro_mm` ist 8 für
+/// den Druck; für die Vorschau auf dem Schirm nimmt man den Zoom.
+pub fn text_auf_etikett(
+    raster: &mut Raster,
+    platz: &Textplatz,
+    punkte_pro_mm: f32,
+) -> Result<(), String> {
+    let schrift = crate::schriften::lade_schrift(&platz.pfad)?;
+    let (gesamt_breite, _, zeilen_hoehe, zeilen) = text_bilder(&schrift, platz, punkte_pro_mm);
+    let x0 = (platz.x_mm * punkte_pro_mm).round() as i32;
+    let y0 = (platz.y_mm * punkte_pro_mm).round() as i32;
+    for (nummer, (breite, hoehe, feld)) in zeilen.iter().enumerate() {
+        let versatz = match platz.ausrichtung {
+            1 => (gesamt_breite - breite) / 2,
+            2 => gesamt_breite - breite,
+            _ => 0,
+        };
+        let basis = y0 + (nummer as u32 * zeilen_hoehe) as i32;
+        for y in 0..*hoehe {
+            for x in 0..*breite {
+                if feld[(y * breite + x) as usize] <= 0.5 {
+                    continue;
+                }
+                let (px, py) = (x0 + versatz as i32 + x as i32, basis + y as i32);
+                if px < 0 || py < 0 {
+                    continue;
+                }
+                raster.schwarz(px as u16, py as u16);
+            }
         }
     }
     Ok(())
@@ -204,50 +308,37 @@ pub struct Vorschau {
 
 pub fn text_vorschau(platz: &Textplatz, punkte_pro_mm: f32) -> Result<Vorschau, String> {
     let schrift = crate::schriften::lade_schrift(&platz.pfad)?;
-    let groesse = (platz.hoehe_mm * punkte_pro_mm).max(1.0);
-    let skaliert = schrift.as_scaled(groesse);
-
-    let breite = platz
-        .inhalt
-        .chars()
-        .map(|buchstabe| skaliert.h_advance(skaliert.glyph_id(buchstabe)))
-        .sum::<f32>()
-        .ceil()
-        .max(1.0) as u32
-        + 2;
-    let hoehe = (groesse * 1.4).ceil().max(1.0) as u32 + 2;
-    let mut rgba = vec![0u8; (breite * hoehe * 4) as usize];
-
-    let mut x = 1.0f32;
-    let grundlinie = groesse + 1.0;
-    for buchstabe in platz.inhalt.chars() {
-        let kennung = schrift.glyph_id(buchstabe);
-        let glyph = kennung.with_scale_and_position(groesse, ab_glyph::point(x, grundlinie));
-        x += skaliert.h_advance(kennung);
-        if let Some(umriss) = schrift.outline_glyph(glyph) {
-            let kasten = umriss.px_bounds();
-            let (links, oben) = (kasten.min.x.floor() as i32, kasten.min.y.floor() as i32);
-            umriss.draw(|px, py, deckkraft| {
-                if deckkraft <= 0.5 {
-                    return;
+    let (gesamt_breite, gesamt_hoehe, zeilen_hoehe, zeilen) =
+        text_bilder(&schrift, platz, punkte_pro_mm);
+    let mut rgba = vec![0u8; (gesamt_breite * gesamt_hoehe * 4) as usize];
+    for (nummer, (breite, hoehe, feld)) in zeilen.iter().enumerate() {
+        let versatz = match platz.ausrichtung {
+            1 => (gesamt_breite - breite) / 2,
+            2 => gesamt_breite - breite,
+            _ => 0,
+        };
+        let basis = nummer as u32 * zeilen_hoehe;
+        for y in 0..*hoehe {
+            for x in 0..*breite {
+                if feld[(y * breite + x) as usize] <= 0.5 {
+                    continue;
                 }
-                let x = links + px as i32;
-                let y = oben + py as i32;
-                if x < 0 || y < 0 || x as u32 >= breite || y as u32 >= hoehe {
-                    return;
+                let px = versatz + x;
+                let py = basis + y;
+                if py >= gesamt_hoehe || px >= gesamt_breite {
+                    continue;
                 }
-                let stelle = ((y as u32 * breite + x as u32) * 4) as usize;
+                let stelle = ((py * gesamt_breite + px) * 4) as usize;
                 rgba[stelle] = 0;
                 rgba[stelle + 1] = 0;
                 rgba[stelle + 2] = 0;
                 rgba[stelle + 3] = 255;
-            });
+            }
         }
     }
-
     Ok(Vorschau {
-        breite,
-        hoehe,
+        breite: gesamt_breite,
+        hoehe: gesamt_hoehe,
         rgba,
     })
 }

@@ -81,9 +81,43 @@ pub fn lesen(name: &str) -> io::Result<BTreeMap<String, String>> {
         let Some((schluessel, wert)) = zeile.split_once('=') else {
             continue;
         };
-        felder.insert(schluessel.to_string(), wert.to_string());
+        felder.insert(schluessel.to_string(), entschuesseln(wert));
     }
     Ok(felder)
+}
+
+/// Ein Wert, der in eine Zeile passen muss: Umbrüche als `\n`, Rückstrich als
+/// `\\`. Ohne das würde ein mehrzeiliger Text die Datei in zwei Zeilen teilen.
+fn verschuesseln(wert: &str) -> String {
+    value_zeilen(wert, true)
+}
+
+fn entschuesseln(wert: &str) -> String {
+    value_zeilen(wert, false)
+}
+
+fn value_zeilen(wert: &str, hinaus: bool) -> String {
+    let mut aus = String::new();
+    let mut zeichen = wert.chars().peekable();
+    while let Some(c) = zeichen.next() {
+        match (c, hinaus) {
+            ('\n', true) => aus.push_str("\\n"),
+            ('\\', true) => aus.push_str("\\\\"),
+            ('\\', false) => match zeichen.peek() {
+                Some('n') => {
+                    zeichen.next();
+                    aus.push('\n');
+                }
+                Some('\\') => {
+                    zeichen.next();
+                    aus.push('\\');
+                }
+                _ => aus.push('\\'),
+            },
+            _ => aus.push(c),
+        }
+    }
+    aus
 }
 
 /// Eine Vorlage schreiben. Der Name darf keinen Pfad ergeben.
@@ -97,7 +131,7 @@ pub fn speichere(name: &str, felder: &[(String, String)]) -> io::Result<PathBuf>
     fs::create_dir_all(ordner())?;
     let text = felder
         .iter()
-        .map(|(schluessel, wert)| format!("{schluessel}={wert}\n"))
+        .map(|(schluessel, wert)| format!("{schluessel}={}\n", verschuesseln(wert)))
         .collect::<String>();
     let pfad = datei(name);
     fs::write(&pfad, text)?;
@@ -107,4 +141,21 @@ pub fn speichere(name: &str, felder: &[(String, String)]) -> io::Result<PathBuf>
 /// Eine Vorlage wegwerfen.
 pub fn loeschen(name: &str) -> io::Result<()> {
     fs::remove_file(datei(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{entschuesseln, verschuesseln};
+
+    #[test]
+    fn umbruch_ueberlebt_die_datei() {
+        let text = "eins\nzwei\ndrei";
+        let in_der_datei = verschuesseln(text);
+        assert!(!in_der_datei.contains('\n'), "kein echter Umbruch in der Datei");
+        assert_eq!(in_der_datei, "eins\\nzwei\\ndrei");
+        assert_eq!(entschuesseln(&in_der_datei), text);
+        // Ein echter Rückstrich und alte Vorlagen ohne Rückstrich bleiben heil
+        assert_eq!(entschuesseln(&verschuesseln("pfad\\zum\\ordner")), "pfad\\zum\\ordner");
+        assert_eq!(entschuesseln("alter text ohne sonderes"), "alter text ohne sonderes");
+    }
 }

@@ -21,6 +21,11 @@ export struct EtikettObjekt {
     inhalt: string,
     hoehe-mm: float,
     symbole: int,
+    // Breite in der Waagerechten: 1,0 = gewachsene Schriftform, kleiner staucht,
+    // größer streckt – die Buchstabenhöhe bleibt gleich
+    breite-faktor: float,
+    // Textzeilen untereinander: 0 = links, 1 = mittig, 2 = rechts
+    ausrichtung: int,
     bild: image,
 }
 
@@ -46,6 +51,8 @@ export component LabelApp inherits Window {
     in-out property <int> zeile-hoehe: 5;
     // Die Barcode-Art des gewählten Codes; die Liste kommt von Rust
     in-out property <int> zeile-symbole: 0;
+    // Die Ausrichtung des gewählten Textfeldes
+    in-out property <int> zeile-ausrichtung: 0;
     in property <[string]> symbole-liste: [];
     // Der Typ des gewählten Objekts (-1 = keins)
     out property <int> gewaehlt-typ:
@@ -57,6 +64,7 @@ export component LabelApp inherits Window {
                 zeile-inhalt = objekte[gewaehlt].inhalt;
                 zeile-hoehe = Math.round(objekte[gewaehlt].hoehe-mm);
                 zeile-symbole = objekte[gewaehlt].symbole;
+                zeile-ausrichtung = objekte[gewaehlt].ausrichtung;
             }
         }
     }
@@ -100,6 +108,7 @@ export component LabelApp inherits Window {
     callback objekt-loeschen;
     callback text-zeile;
     callback symbologie-zeile;
+    callback ausrichtung-zeile;
     callback verbindung-umschalten;
     // true heißt: der Drucker wird über Bluetooth gesprochen
     in-out property <bool> ueber-bluetooth: false;
@@ -154,12 +163,49 @@ export component LabelApp inherits Window {
             HorizontalLayout {
                 spacing: 6px;
                 Text { text: gewaehlt-typ == 1 ? "Text" : "Inhalt"; font-size: 13px; color: text-zweit; }
-                LineEdit {
-                    text <=> zeile-inhalt;
-                    placeholder-text: gewaehlt-typ == 1 ? "Text des gewählten Feldes"
-                                     : gewaehlt-typ == 2 ? "Text oder Nummer des QR-Codes"
-                                     : "Nummer des Barcode";
-                    changed text => { text-zeile(); }
+                // Mehrzeilig: Enter setzt eine neue Zeile, jede Zeile steht unter
+                // der vorigen. Umbrüche werden nicht automatisch umgebrochen –
+                // was hier steht, ist genau das, was gedruckt wird.
+                Rectangle {
+                    min-width: 140px;
+                    preferred-width: 260px;
+                    min-height: 46px;
+                    Rectangle {
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: 4px;
+                        background: white;
+                        border-width: 1px;
+                        border-color: #b7bcc6;
+                    }
+                    TextInput {
+                        x: 6px;
+                        y: 4px;
+                        width: parent.width - 12px;
+                        height: parent.height - 8px;
+                        wrap: no-wrap;
+                        font-size: 13px;
+                        color: Palette.foreground;
+                        text <=> zeile-inhalt;
+                        changed text => { text-zeile(); }
+                    }
+                    Text {
+                        visible: zeile-inhalt == "";
+                        x: 6px;
+                        y: 4px;
+                        width: parent.width - 12px;
+                        text: gewaehlt-typ == 1 ? "Text; Enter macht eine neue Zeile"
+                              : gewaehlt-typ == 2 ? "Text oder Nummer des QR-Codes"
+                              : "Nummer des Barcode";
+                        font-size: 13px;
+                        color: Palette.foreground.with-alpha(40%);
+                    }
+                }
+                // Zeilenausrichtung: nur am Textfeld sichtbar
+                Button {
+                    visible: gewaehlt-typ == 1;
+                    text: zeile-ausrichtung == 1 ? "mittig" : zeile-ausrichtung == 2 ? "rechts" : "links";
+                    clicked => { ausrichtung-zeile(); }
                 }
                 // Barcode-Art: nur am Barcode sichtbar
                 Rectangle {
@@ -265,7 +311,7 @@ export component LabelApp inherits Window {
                         // Griffe nur am gewählten Bildviereck:
                         // Ecken proportional, Seiten nur eine Richtung
                         Rectangle {
-                            visible: idx == gewaehlt && obj.typ != 1;
+                            visible: idx == gewaehlt;
                             x: -6px; y: -6px; width: 12px; height: 12px;
                             border-radius: 2px; border-width: 1px; border-color: akzent;
                             background: taNW.pressed ? akzent : white;
@@ -283,7 +329,7 @@ export component LabelApp inherits Window {
                             }
                         }
                         Rectangle {
-                            visible: idx == gewaehlt && obj.typ != 1;
+                            visible: idx == gewaehlt;
                             x: obj.w * zoom-wirksam - 6px; y: -6px; width: 12px; height: 12px;
                             border-radius: 2px; border-width: 1px; border-color: akzent;
                             background: taNE.pressed ? akzent : white;
@@ -301,7 +347,7 @@ export component LabelApp inherits Window {
                             }
                         }
                         Rectangle {
-                            visible: idx == gewaehlt && obj.typ != 1;
+                            visible: idx == gewaehlt;
                             x: -6px; y: obj.h * zoom-wirksam - 6px; width: 12px; height: 12px;
                             border-radius: 2px; border-width: 1px; border-color: akzent;
                             background: taSW.pressed ? akzent : white;
@@ -319,7 +365,7 @@ export component LabelApp inherits Window {
                             }
                         }
                         Rectangle {
-                            visible: idx == gewaehlt && obj.typ != 1;
+                            visible: idx == gewaehlt;
                             x: obj.w * zoom-wirksam - 6px; y: obj.h * zoom-wirksam - 6px; width: 12px; height: 12px;
                             border-radius: 2px; border-width: 1px; border-color: akzent;
                             background: taSE.pressed ? akzent : white;
@@ -337,7 +383,7 @@ export component LabelApp inherits Window {
                             }
                         }
                         Rectangle {
-                            visible: idx == gewaehlt && obj.typ != 1;
+                            visible: idx == gewaehlt;
                             x: obj.w * zoom-wirksam / 2 - 6px; y: -6px; width: 12px; height: 12px;
                             border-radius: 2px; border-width: 1px; border-color: akzent;
                             background: taN.pressed ? akzent : white;
@@ -354,7 +400,7 @@ export component LabelApp inherits Window {
                             }
                         }
                         Rectangle {
-                            visible: idx == gewaehlt && obj.typ != 1;
+                            visible: idx == gewaehlt;
                             x: obj.w * zoom-wirksam / 2 - 6px; y: obj.h * zoom-wirksam - 6px; width: 12px; height: 12px;
                             border-radius: 2px; border-width: 1px; border-color: akzent;
                             background: taS.pressed ? akzent : white;
@@ -371,7 +417,7 @@ export component LabelApp inherits Window {
                             }
                         }
                         Rectangle {
-                            visible: idx == gewaehlt && obj.typ != 1;
+                            visible: idx == gewaehlt;
                             x: -6px; y: obj.h * zoom-wirksam / 2 - 6px; width: 12px; height: 12px;
                             border-radius: 2px; border-width: 1px; border-color: akzent;
                             background: taW.pressed ? akzent : white;
@@ -388,7 +434,7 @@ export component LabelApp inherits Window {
                             }
                         }
                         Rectangle {
-                            visible: idx == gewaehlt && obj.typ != 1;
+                            visible: idx == gewaehlt;
                             x: obj.w * zoom-wirksam - 6px; y: obj.h * zoom-wirksam / 2 - 6px; width: 12px; height: 12px;
                             border-radius: 2px; border-width: 1px; border-color: akzent;
                             background: taE.pressed ? akzent : white;

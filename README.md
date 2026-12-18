@@ -18,7 +18,14 @@ Bild gesendet.
 
 * **Bild** – legt ein leeres Feld auf das Etikett; die Grafik zieht man aus dem
   Dateimanager hinein. Grafiken kann man auch direkt auf das Etikett fallen lassen.
-* **Text** – ein Textfeld pro Zeile. Mehrere Zeilen = mehrere Felder.
+* **Text** – ein Feld, das mehrere Zeilen tragen kann: im Eingabefeld setzt
+  **Enter** eine neue Zeile, der Zeilenabstand kommt von der Schriftgröße.
+  Der Knopf daneben stellt die **Ausrichtung** der Zeilen untereinander auf
+  **links**, **mittig** oder **rechts**.
+  Mit den seitlichen Greifpunkten zieht man die **Breite** des Textes, ohne die
+  Buchstabenhöhe anzufassen – so werden zu eng oder zu weit laufende Schriften
+  schmaler oder breiter. Der Faktor bleibt am Feld hängen und wandert mit in die
+  Vorlage. Hoch zieht man wie bisher die Schriftgröße.
 * **QR** und **Barcode** – legen ein Code-Feld auf das Etikett. Den Inhalt tippt
   man in die Zeile oben; beim Barcode kommt dort noch die Art dazu
   (**Code 128** oder **EAN 13**). Bei EAN 13 genügen 12 Ziffern, die Prüfziffer
@@ -26,8 +33,9 @@ Bild gesendet.
   Ein Feld mit einem halbfertigen Inhalt bleibt stehen und die Meldung sagt,
   was fehlt.
 * **entfernen** – nimmt das angeklickte Feld.
-* Felder lassen sich mit der Maus verschieben und an acht Greifpunkten skalieren.
-  Bei den Codes bleibt die Modulseite eine **ganze Zahl von Punkten**: das Feld
+* Alle Felder – Bild, Text und Codes – lassen sich mit der Maus verschieben und an
+  acht Greifpunkten skalieren. Bei den Codes bleibt die Modulseite eine
+  **ganze Zahl von Punkten**: das Feld
   springt auf die echte Größe des Codes. Ein gedehnter Code druckt ungleiche
   Striche, und Scanner tun sich damit schwer.
 * Zoom und „einpassen".
@@ -75,6 +83,11 @@ Ohne Argumente startet die Oberfläche. Außerdem:
     labeldrucker testdruck [Anzahl] [Stufe]  Probendruck, Stufe 1 bis 3
     labeldrucker drucke <bild.png> [Stufe]   ein Bild auf ein Etikett
     labeldrucker vorschau <bild> <aus.png>   gerastertes Etikett als PNG, ohne Drucker
+           [x y breite höhe]             mit --text "<inhalt>" --schrift <datei>
+                                          auch Text: --groesse <mm>, --breite
+                                          <faktor> (1 = gewachsene Form) und
+                                          --ausrichtung 0|1|2 (links, mittig,
+                                          rechts); \n im Text trennt die Zeilen
     labeldrucker code <inhalt> [aus.png]     QR, Code 128 oder EAN 13 als PNG
            [qr|code128|ean13]            (ohne Drucker; mit --schrift <datei>
                                           stehen unter dem Barcode die Ziffern)

@@ -224,6 +224,8 @@ pub fn setzen(
                     x_mm: 0.0,
                     y_mm: 0.0,
                     hoehe_mm: text_mm,
+                    breite_faktor: 1.0,
+                    ausrichtung: 0,
                 };
                 // Die Zeile mittig unter die Striche: vorher ausmessen.
                 let breite_text = render::text_vorschau(&platz, punkte_pro_mm as f32)
@@ -238,6 +240,8 @@ pub fn setzen(
                     x_mm: text_x,
                     y_mm: y_mm + (stab_hoehe as f32 / punkte_pro_mm as f32),
                     hoehe_mm: groesse / punkte_pro_mm as f32,
+                    breite_faktor: 1.0,
+                    ausrichtung: 0,
                 };
                 render::text_auf_etikett(raster, &platz, punkte_pro_mm as f32)?;
             }
