@@ -2117,8 +2117,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "labelapp"
-version = "0.2.0"
+name = "labeldrucker"
+version = "0.2.1"
 dependencies = [
  "ab_glyph",
  "barcoders",

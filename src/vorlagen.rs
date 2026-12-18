@@ -9,15 +9,42 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 
-/// Wo die Vorlagen liegen.
+/// Wo die Vorlagen liegen: `~/.config/labeldrucker/vorlagen`.
 pub fn ordner() -> PathBuf {
+    ordner_unter("labeldrucker")
+}
+
+fn ordner_unter(name: &str) -> PathBuf {
     let zuhause = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     let grund = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| zuhause.join(".config"));
-    grund.join("labelapp").join("vorlagen")
+    grund.join(name).join("vorlagen")
+}
+
+/// Der Ordner hieß bis einschließlich 0.2.0 `labelapp`. Wo es den neuen Namen
+/// noch nicht, den alten aber schon gibt, wird er umbenannt – Vorlagen und
+/// gemerkte Schrift bleiben erhalten.
+pub fn umziehen() {
+    let neu = ordner();
+    if neu.exists() {
+        return;
+    }
+    let alt = ordner_unter("labelapp");
+    if !alt.is_dir() {
+        return;
+    }
+    if let Some(vater) = neu.parent() {
+        let _ = fs::create_dir_all(vater);
+    }
+    if fs::rename(&alt, &neu).is_ok() {
+        // Der alte Ordner ist dann leer und bleibt sonst als Rest stehen
+        if let Some(vater) = alt.parent() {
+            let _ = fs::remove_dir(vater);
+        }
+    }
 }
 
 /// Die Vorlagen mit Namen, sortiert.

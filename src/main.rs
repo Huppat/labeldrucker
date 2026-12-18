@@ -19,6 +19,7 @@ const ETIKETT_LAENGE_MM: u32 = 50;
 const ETIKETT_BREITE_MM: u32 = 15;
 
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    vorlagen::umziehen();
     let argumente: Vec<String> = std::env::args().skip(1).collect();
     match argumente.first().map(String::as_str) {
         Some("vorschau") | Some("code") => punktbild(&argumente),
@@ -31,7 +32,7 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
 // ---------- Kommandozeile ----------
 
 fn usb_pfad() -> String {
-    std::env::var("LABELAPP_USB").unwrap_or_else(|_| printer::usb::PFAD.to_string())
+    std::env::var("LABELDRUCKER_USB").unwrap_or_else(|_| printer::usb::PFAD.to_string())
 }
 
 /// Bytes als Hexfolge, für Meldungen in der Kommandozeile.
@@ -72,11 +73,11 @@ fn punkte_zu_pixels(daten: &[u8]) -> Vec<u8> {
 /// An, wenn der Drucker über Bluetooth gesprochen wird; sonst USB.
 static UEBER_BLUETOOTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Die Adresse des gekoppelten Druckers: eine gesetzte LABELAPP_BT zuerst,
+/// Die Adresse des gekoppelten Druckers: eine gesetzte LABELDRUCKER_BT zuerst,
 /// sonst der gemerkte Rechner mit P15 im Namen (ohne den „_BLE"-Zusatz –
 /// über den läuft die serielle Linie nicht).
 fn bluetooth_adresse() -> Result<String, String> {
-    if let Some(adresse) = std::env::var_os("LABELAPP_BT") {
+    if let Some(adresse) = std::env::var_os("LABELDRUCKER_BT") {
         return Ok(adresse.to_string_lossy().to_string());
     }
     let lauf = std::process::Command::new("bluetoothctl")
@@ -149,7 +150,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
         }
         "drucke" => {
             let Some(pfad) = argumente.get(1) else {
-                eprintln!("brauch ein Bild: labelapp drucke <bild.png> [Stufe 1-3]");
+                eprintln!("brauch ein Bild: labeldrucker drucke <bild.png> [Stufe 1-3]");
                 return Ok(());
             };
             let stufe = argumente.get(2).and_then(|a| a.parse().ok()).unwrap_or(2);
@@ -203,7 +204,7 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
             // Marke oben links, damit die Lage auf dem Papier eindeutig ist
             karte.waagerecht(16, 40, 16, 24);
             // Vor dem Raster darf ein eigener Befehl stehen, zum Messen von
-            // Randsetzen: `labelapp rand 1D 40 00 00`. Mit `--anzahl 2` gehen
+            // Randsetzen: `labeldrucker rand 1D 40 00 00`. Mit `--anzahl 2` gehen
             // mehrere Etiketten in einem Auftrag raus, am laufenden Band.
             let mut anzahl = 1usize;
             let mut vorspann: Vec<u8> = Vec::new();
@@ -286,9 +287,9 @@ fn punktbild(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
     match argumente[0].as_str() {
         "vorschau" => {
             // Das fertige Punktbild als PNG schreiben, ohne zu drucken.
-            // `labelapp vorschau <bild> <aus.png> [x y breite höhe in mm auf dem Schirm]`
+            // `labeldrucker vorschau <bild> <aus.png> [x y breite höhe in mm auf dem Schirm]`
             let Some(pfad) = argumente.get(1) else {
-                eprintln!("brauch ein Bild: labelapp vorschau <bild> <aus.png> [x y breite höhe]");
+                eprintln!("brauch ein Bild: labeldrucker vorschau <bild> <aus.png> [x y breite höhe]");
                 return Ok(());
             };
             let ausgang = argumente.get(2).cloned().unwrap_or_else(|| "vorschau.png".to_string());
@@ -345,9 +346,9 @@ fn punktbild(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
         "code" => {
             // Einen Code als Etikett als PNG schreiben – ohne Drucker und ohne
             // Fenster, damit sich das Kodieren nachprüfen lässt.
-            // `labelapp code <inhalt> [aus.png] [qr|code128|ean13]`
+            // `labeldrucker code <inhalt> [aus.png] [qr|code128|ean13]`
             let Some(inhalt) = argumente.get(1) else {
-                eprintln!("brauch einen Inhalt: labelapp code <inhalt> [aus.png] [qr|code128|ean13]");
+                eprintln!("brauch einen Inhalt: labeldrucker code <inhalt> [aus.png] [qr|code128|ean13]");
                 return Ok(());
             };
             let ausgang = argumente.get(2).cloned().unwrap_or_else(|| "code.png".to_string());
@@ -564,7 +565,7 @@ fn code_zeichnen(objekt: &mut EtikettObjekt) -> Result<(), String> {
 /// Ein QR-Code-Feld (typ 2) oder ein Barcode-Feld (typ 3) dazu.
 fn code_neu(fenster: &LabelApp, typ: i32) {
     let symbologie = fenster.get_zeile_symbole().max(0);
-    let inhalt = if typ == 2 { "Seh-Test" } else { "400123456789" }.to_string();
+    let inhalt = if typ == 2 { "Neuer Code" } else { "400123456789" }.to_string();
     let schrift_datei = fenster.get_schrift_datei().to_string();
     let code = match codes::bauen(&inhalt, typ, symbologie) {
         Ok(code) => code,

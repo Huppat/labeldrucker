@@ -1,4 +1,4 @@
-# Etiketten-Editor für den MarkLife P15
+# Labeldrucker – Etiketten-Editor für den MarkLife P15
 
 Linux-App in Rust und [Slint](https://slint.dev): Etiketten bauen und auf den
 Mini-Etikettendrucker **MarkLife P15** (USB `5958:0015`) drucken.
@@ -31,7 +31,7 @@ Bild gesendet.
   springt auf die echte Größe des Codes. Ein gedehnter Code druckt ungleiche
   Striche, und Scanner tun sich damit schwer.
 * Zoom und „einpassen".
-* **Vorlagen** speichern und laden: `~/.config/labelapp/vorlagen/`.
+* **Vorlagen** speichern und laden: `~/.config/labeldrucker/vorlagen/`.
 * Gewählte **Schrift und Schriftgröße** bleiben über Neustarts erhalten
   (`vorlagen/einstellungen.etikett`).
 * **Anzahl** (1–99) für Seriesdruck hintereinander.
@@ -41,7 +41,7 @@ Bild gesendet.
 
 ## Bauen
 
-    cargo build --release      # -> target/release/labelapp
+    cargo build --release      # -> target/release/labeldrucker
 
 Nötig sind Rust (Ausgabe 1.85 oder neuer, die `Cargo.toml` nutzt Edition 2024) und
 die Entwicklungspakete von **Qt 6**. Das Qt-Backend ist Absicht: nur es nimmt
@@ -56,26 +56,26 @@ Datei-Übergaben aus anderen Programmen an, das Standard-Backend von Slint nicht
 BLE-Kennung lehnt das Koppeln ab (`AuthenticationFailed`); zu koppeln ist die
 **klassische** Kennung `P15_…`. Gedruckt wird über RFCOMM-Kanal 1 — es sind
 dieselben Bytes wie am USB. Die App sucht das gekoppelte Gerät mit `P15` im Namen;
-mit `LABELAPP_BT=AA:BB:CC:DD:EE:FF labelapp` lässt sich die Adresse setzen.
+mit `LABELDRUCKER_BT=AA:BB:CC:DD:EE:FF labeldrucker` lässt sich die Adresse setzen.
 
 ## Kommandozeile
 
 Ohne Argumente startet die Oberfläche. Außerdem:
 
-    labelapp info                        Modell, Firmware, Serie, Akku, Schlafzeit
-    labelapp status                      bereit / kein Papier / Deckel offen / …
-    labelapp testdruck [Anzahl] [Stufe]  Probendruck, Stufe 1 bis 3
-    labelapp drucke <bild.png> [Stufe]   ein Bild auf ein Etikett
-    labelapp vorschau <bild> <aus.png>   gerastertes Etikett als PNG, ohne Drucker
-    labelapp code <inhalt> [aus.png]     QR, Code 128 oder EAN 13 als PNG
+    labeldrucker info                        Modell, Firmware, Serie, Akku, Schlafzeit
+    labeldrucker status                      bereit / kein Papier / Deckel offen / …
+    labeldrucker testdruck [Anzahl] [Stufe]  Probendruck, Stufe 1 bis 3
+    labeldrucker drucke <bild.png> [Stufe]   ein Bild auf ein Etikett
+    labeldrucker vorschau <bild> <aus.png>   gerastertes Etikett als PNG, ohne Drucker
+    labeldrucker code <inhalt> [aus.png]     QR, Code 128 oder EAN 13 als PNG
            [qr|code128|ean13]            (ohne Drucker; mit --schrift <datei>
                                           stehen unter dem Barcode die Ziffern)
-    labelapp marker                      Markierung aller vier Ecken
-    labelapp kamm                        Messkamm im Millimeterabstand
-    labelapp rand <Befehl>               Randsetzen zum Ausprobieren
+    labeldrucker marker                      Markierung aller vier Ecken
+    labeldrucker kamm                        Messkamm im Millimeterabstand
+    labeldrucker rand <Befehl>               Randsetzen zum Ausprobieren
 
-Zusätzlich `--bluetooth` (über Bluetooth statt USB), `LABELAPP_BT=<adresse>` und
-`LABELAPP_OHNE_RAND=1` (den Rand-Befehl weglassen).
+Zusätzlich `--bluetooth` (über Bluetooth statt USB), `LABELDRUCKER_BT=<adresse>` und
+`LABELDRUCKER_OHNE_RAND=1` (den Rand-Befehl weglassen).
 
 ## Die Druckfolge
 
@@ -99,7 +99,7 @@ Akku `10 FF 50 F1`.
 * Barcode-Arten über Code 128 und EAN 13 hinaus (Code 39, EAN 8, ITF, UPC,
   Codabar) sind nicht eingebaut.
 * Keine Geräteauswahl in der Oberfläche — die Adresse kommt aus der Suche oder aus
-  `LABELAPP_BT`.
+  `LABELDRUCKER_BT`.
 * Ein Etikett **zurückziehen** kann der P15 nicht. Zwei Sondierungen durch die
   Vorschubbefehle haben kein rückwärts laufendes Kommando gefunden; das Zurückziehen
   bei einer Kalibrierung gehört zur Kantensuche und ist nicht separat auslösbar.

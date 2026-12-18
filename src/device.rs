@@ -173,9 +173,9 @@ pub fn drucke(
     verbindung.senden(&commands::dichte(auftrag.stufe))?;
     verbindung.senden(&commands::aktivieren())?;
     // Am Gerät gemessen: ohne diesen Befehl setzt der Kopf 16 Punkt innerhalb an.
-    // Mit LABELAPP_OHNE_RAND=1 weglassen, um zu prüfen, ob dieser Befehl die
+    // Mit LABELDRUCKER_OHNE_RAND=1 weglassen, um zu prüfen, ob dieser Befehl die
     // Etikettenerkennung stört.
-    if std::env::var_os("LABELAPP_OHNE_RAND").is_none() {
+    if std::env::var_os("LABELDRUCKER_OHNE_RAND").is_none() {
         verbindung.senden(&commands::rand_links(0))?;
     }
     verbindung.senden(&commands::positionserkennung(true))?;
