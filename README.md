@@ -19,9 +19,17 @@ Bild gesendet.
 * **Bild** – legt ein leeres Feld auf das Etikett; die Grafik zieht man aus dem
   Dateimanager hinein. Grafiken kann man auch direkt auf das Etikett fallen lassen.
 * **Text** – ein Textfeld pro Zeile. Mehrere Zeilen = mehrere Felder.
+* **QR** und **Barcode** – legen ein Code-Feld auf das Etikett. Den Inhalt tippt
+  man in die Zeile oben; beim Barcode kommt dort noch die Art dazu
+  (**Code 128** oder **EAN 13**). Bei EAN 13 genügen 12 Ziffern, die Prüfziffer
+  rechnet die App dazu, und die Ziffern stehen unter den Strichen.
+  Ein Feld mit einem halbfertigen Inhalt bleibt stehen und die Meldung sagt,
+  was fehlt.
 * **entfernen** – nimmt das angeklickte Feld.
-* **QR-Code und Barcode** – sind im Code vorbereitet, aber noch auskommentiert.
 * Felder lassen sich mit der Maus verschieben und an acht Greifpunkten skalieren.
+  Bei den Codes bleibt die Modulseite eine **ganze Zahl von Punkten**: das Feld
+  springt auf die echte Größe des Codes. Ein gedehnter Code druckt ungleiche
+  Striche, und Scanner tun sich damit schwer.
 * Zoom und „einpassen".
 * **Vorlagen** speichern und laden: `~/.config/labelapp/vorlagen/`.
 * Gewählte **Schrift und Schriftgröße** bleiben über Neustarts erhalten
@@ -59,6 +67,9 @@ Ohne Argumente startet die Oberfläche. Außerdem:
     labelapp testdruck [Anzahl] [Stufe]  Probendruck, Stufe 1 bis 3
     labelapp drucke <bild.png> [Stufe]   ein Bild auf ein Etikett
     labelapp vorschau <bild> <aus.png>   gerastertes Etikett als PNG, ohne Drucker
+    labelapp code <inhalt> [aus.png]     QR, Code 128 oder EAN 13 als PNG
+           [qr|code128|ean13]            (ohne Drucker; mit --schrift <datei>
+                                          stehen unter dem Barcode die Ziffern)
     labelapp marker                      Markierung aller vier Ecken
     labelapp kamm                        Messkamm im Millimeterabstand
     labelapp rand <Befehl>               Randsetzen zum Ausprobieren
@@ -85,7 +96,8 @@ Akku `10 FF 50 F1`.
 
 ## Was (noch) nicht geht
 
-* QR-Code und Barcode: vorbereitet, aber auskommentiert.
+* Barcode-Arten über Code 128 und EAN 13 hinaus (Code 39, EAN 8, ITF, UPC,
+  Codabar) sind nicht eingebaut.
 * Keine Geräteauswahl in der Oberfläche — die Adresse kommt aus der Suche oder aus
   `LABELAPP_BT`.
 * Ein Etikett **zurückziehen** kann der P15 nicht. Zwei Sondierungen durch die

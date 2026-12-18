@@ -1,6 +1,6 @@
 [package]
 name = "labelapp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
@@ -11,6 +11,10 @@ libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 ab_glyph = "0.2"
 ttf-parser = "0.25"
+# Nur das Kodieren: die Modulraster zeichnet diese App selbst, in ganzzahligen
+# Punkten. `image` und `svg` von den beiden Kisten bleiben deshalb abgestellt.
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+barcoders = { version = "2", default-features = false, features = ["std"] }
 
 [build-dependencies]
 slint-build = "1"

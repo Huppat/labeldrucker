@@ -1,3 +1,4 @@
+mod codes;
 mod commands;
 mod device;
 mod printer;
@@ -20,7 +21,8 @@ const ETIKETT_BREITE_MM: u32 = 15;
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let argumente: Vec<String> = std::env::args().skip(1).collect();
     match argumente.first().map(String::as_str) {
-        Some("info") | Some("status") | Some("testdruck") | Some("drucke") | Some("vorschau")
+        Some("vorschau") | Some("code") => punktbild(&argumente),
+        Some("info") | Some("status") | Some("testdruck") | Some("drucke")
         | Some("marker") | Some("rand") | Some("kamm") => befehl(&argumente),
         _ => oberflaeche(&argumente).map_err(Into::into),
     }
@@ -170,64 +172,6 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
                 verbindung.bezeichnung()
             );
         }
-        "vorschau" => {
-            // Das fertige Punktbild als PNG schreiben, ohne zu drucken.
-            // `labelapp vorschau <bild> <aus.png> [x y breite höhe in mm auf dem Schirm]`
-            let Some(pfad) = argumente.get(1) else {
-                eprintln!("brauch ein Bild: labelapp vorschau <bild> <aus.png> [x y breite höhe]");
-                return Ok(());
-            };
-            let ausgang = argumente.get(2).cloned().unwrap_or_else(|| "vorschau.png".to_string());
-            let (schirm_breite, schirm_hoehe) = schirmmaße();
-            let platz = match (argumente.get(3), argumente.get(4), argumente.get(5), argumente.get(6)) {
-                (Some(x), Some(y), Some(b), Some(h)) => render::Bildplatz {
-                    pfad: PathBuf::from(pfad),
-                    x_mm: x.parse()?,
-                    y_mm: y.parse()?,
-                    breite_mm: b.parse()?,
-                    hoehe_mm: h.parse()?,
-                },
-                _ => render::Bildplatz {
-                    pfad: PathBuf::from(pfad),
-                    x_mm: 0.0,
-                    y_mm: 0.0,
-                    breite_mm: ETIKETT_LAENGE_MM as f32,
-                    hoehe_mm: ETIKETT_BREITE_MM as f32,
-                },
-            };
-            let mut schirm = render::etikett(schirm_breite, schirm_hoehe);
-            render::bild_auf_etikett(&mut schirm, &platz)
-                .map_err(|meldung| -> Box<dyn Error + Send + Sync> { meldung.into() })?;
-            if let Some(text) = flag(&argumente, "--text") {
-                let schrift = flag(&argumente, "--schrift")
-                    .ok_or("zu --text gehört auch --schrift <datei>")?;
-                let groesse: f32 = flag(&argumente, "--groesse")
-                    .unwrap_or("6".into())
-                    .parse()?;
-                render::text_auf_etikett(
-                    &mut schirm,
-                    &render::Textplatz {
-                        pfad: PathBuf::from(schrift),
-                        inhalt: text,
-                        x_mm: 2.0,
-                        y_mm: 2.0,
-                        hoehe_mm: groesse,
-                    },
-                    commands::PUNKTE_PRO_MM as f32,
-                )
-                .map_err(|meldung| -> Box<dyn Error + Send + Sync> { meldung.into() })?;
-            }
-            let druck = schirm.gedreht(true);
-            let (breite, hoehe) = commands::etikett_punkte(ETIKETT_LAENGE_MM, ETIKETT_BREITE_MM);
-            let bild = image::GrayImage::from_vec(
-                breite as u32,
-                hoehe as u32,
-                punkte_zu_pixels(&druck.daten),
-            )
-            .ok_or("Punktbild passt nicht in die Etikettmaße")?;
-            bild.save(&ausgang)?;
-            println!("{ausgang} geschrieben: {breite} x {hoehe} Punkt");
-        }
         "marker" => {
             // Ein Merkblatt, um die Drehrichtung am Papier festzustellen:
             // dicker Balken am oberen und am linken Rand der Schirmdarstellung.
@@ -336,6 +280,127 @@ fn befehl(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
 }
 
 /// Sendet denselben Raster mehrfach in der verifizierten Reihenfolge.
+/// Die Befehle, die nur ein Punktbild rechnen: `vorschau` und `code`. Sie
+/// brauchen keinen Drucker, gehen also auch ohne angeschlossenen.
+fn punktbild(argumente: &[String]) -> Result<(), Box<dyn Error + Send + Sync>> {
+    match argumente[0].as_str() {
+        "vorschau" => {
+            // Das fertige Punktbild als PNG schreiben, ohne zu drucken.
+            // `labelapp vorschau <bild> <aus.png> [x y breite höhe in mm auf dem Schirm]`
+            let Some(pfad) = argumente.get(1) else {
+                eprintln!("brauch ein Bild: labelapp vorschau <bild> <aus.png> [x y breite höhe]");
+                return Ok(());
+            };
+            let ausgang = argumente.get(2).cloned().unwrap_or_else(|| "vorschau.png".to_string());
+            let (schirm_breite, schirm_hoehe) = schirmmaße();
+            let platz = match (argumente.get(3), argumente.get(4), argumente.get(5), argumente.get(6)) {
+                (Some(x), Some(y), Some(b), Some(h)) => render::Bildplatz {
+                    pfad: PathBuf::from(pfad),
+                    x_mm: x.parse()?,
+                    y_mm: y.parse()?,
+                    breite_mm: b.parse()?,
+                    hoehe_mm: h.parse()?,
+                },
+                _ => render::Bildplatz {
+                    pfad: PathBuf::from(pfad),
+                    x_mm: 0.0,
+                    y_mm: 0.0,
+                    breite_mm: ETIKETT_LAENGE_MM as f32,
+                    hoehe_mm: ETIKETT_BREITE_MM as f32,
+                },
+            };
+            let mut schirm = render::etikett(schirm_breite, schirm_hoehe);
+            render::bild_auf_etikett(&mut schirm, &platz)
+                .map_err(|meldung| -> Box<dyn Error + Send + Sync> { meldung.into() })?;
+            if let Some(text) = flag(&argumente, "--text") {
+                let schrift = flag(&argumente, "--schrift")
+                    .ok_or("zu --text gehört auch --schrift <datei>")?;
+                let groesse: f32 = flag(&argumente, "--groesse")
+                    .unwrap_or("6".into())
+                    .parse()?;
+                render::text_auf_etikett(
+                    &mut schirm,
+                    &render::Textplatz {
+                        pfad: PathBuf::from(schrift),
+                        inhalt: text,
+                        x_mm: 2.0,
+                        y_mm: 2.0,
+                        hoehe_mm: groesse,
+                    },
+                    commands::PUNKTE_PRO_MM as f32,
+                )
+                .map_err(|meldung| -> Box<dyn Error + Send + Sync> { meldung.into() })?;
+            }
+            let druck = schirm.gedreht(true);
+            let (breite, hoehe) = commands::etikett_punkte(ETIKETT_LAENGE_MM, ETIKETT_BREITE_MM);
+            let bild = image::GrayImage::from_vec(
+                breite as u32,
+                hoehe as u32,
+                punkte_zu_pixels(&druck.daten),
+            )
+            .ok_or("Punktbild passt nicht in die Etikettmaße")?;
+            bild.save(&ausgang)?;
+            println!("{ausgang} geschrieben: {breite} x {hoehe} Punkt");
+        }
+        "code" => {
+            // Einen Code als Etikett als PNG schreiben – ohne Drucker und ohne
+            // Fenster, damit sich das Kodieren nachprüfen lässt.
+            // `labelapp code <inhalt> [aus.png] [qr|code128|ean13]`
+            let Some(inhalt) = argumente.get(1) else {
+                eprintln!("brauch einen Inhalt: labelapp code <inhalt> [aus.png] [qr|code128|ean13]");
+                return Ok(());
+            };
+            let ausgang = argumente.get(2).cloned().unwrap_or_else(|| "code.png".to_string());
+            let (typ, symbologie) = match argumente.get(3).map(String::as_str).unwrap_or("qr") {
+                "qr" => (2, 0),
+                "code128" => (3, 0),
+                "ean13" => (3, 1),
+                anders => {
+                    eprintln!("unbekannte Art „{anders}“: qr, code128 oder ean13");
+                    return Ok(());
+                }
+            };
+            let code = codes::bauen(inhalt, typ, symbologie)
+                .map_err(|meldung| -> Box<dyn Error + Send + Sync> { meldung.into() })?;
+            let (schirm_breite, schirm_hoehe) = schirmmaße();
+            let modul = codes::modul_punkte(
+                &code,
+                ETIKETT_LAENGE_MM as f32 - 4.0,
+                ETIKETT_BREITE_MM as f32 - 2.0,
+                commands::PUNKTE_PRO_MM,
+            );
+            let mut schirm = render::etikett(schirm_breite, schirm_hoehe);
+            // Mit --schrift <datei> wächst die lesbare Zeile unter den Strichcode
+            let schrift = flag(&argumente, "--schrift").unwrap_or_default();
+            codes::setzen(
+                &mut schirm,
+                &code,
+                2.0,
+                1.0,
+                ETIKETT_BREITE_MM as f32 - 2.0,
+                modul,
+                commands::PUNKTE_PRO_MM,
+                &schrift,
+            )
+            .map_err(|meldung| -> Box<dyn Error + Send + Sync> { meldung.into() })?;
+            let druck = schirm.gedreht(true);
+            let (breite, hoehe) = commands::etikett_punkte(ETIKETT_LAENGE_MM, ETIKETT_BREITE_MM);
+            let bild = image::GrayImage::from_vec(
+                breite as u32,
+                hoehe as u32,
+                punkte_zu_pixels(&druck.daten),
+            )
+            .ok_or("Punktbild passt nicht in die Etikettmaße")?;
+            bild.save(&ausgang)?;
+            println!(
+                "{ausgang} geschrieben: {breite} x {hoehe} Punkt, {modul} Punkt pro Modul"
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn drucken(
     verbindung: &mut dyn Verbindung,
     raster: &[u8],
@@ -430,6 +495,120 @@ fn text_bild(inhalt: &str, schrift_datei: &str, groesse_mm: f32) -> (slint::Imag
     }
 }
 
+/// Ein Punktraster als Bild für den Schirm: schwarz auf weiß.
+fn raster_bild(raster: &render::Raster) -> slint::Image {
+    let (breite, hoehe) = (raster.breite as usize, raster.hoehe as usize);
+    let mut rgba = vec![255u8; breite * hoehe * 4];
+    for y in 0..raster.hoehe {
+        for x in 0..raster.breite {
+            if raster.punkt(x, y) {
+                let stelle = (y as usize * breite + x as usize) * 4;
+                rgba[stelle] = 0;
+                rgba[stelle + 1] = 0;
+                rgba[stelle + 2] = 0;
+            }
+        }
+    }
+    let puffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        &rgba,
+        raster.breite as u32,
+        raster.hoehe as u32,
+    );
+    slint::Image::from_rgba8(puffer)
+}
+
+/// Das Anzeigebild eines Codes samt echtem Maß in Millimetern. `modul` ist die
+/// Modulseite im Druckraster; die Vorschau hat das Dreifache davon, weil sie 24
+/// statt 8 Punkte pro Millimeter rechnet – dadurch sieht sie aus wie der Druck.
+fn code_bild(
+    code: &codes::Code,
+    modul: u32,
+    hoehe_mm: f32,
+    schrift_datei: &str,
+) -> Result<(slint::Image, f32, f32), String> {
+    let (breite_mm, hoehe_mm) = codes::masse(code, modul, hoehe_mm, commands::PUNKTE_PRO_MM);
+    let skalar = (VORSCHAU_PUNKTE_PRO_MM / commands::PUNKTE_PRO_MM as f32) as u32;
+    let breite_punkte = (breite_mm * VORSCHAU_PUNKTE_PRO_MM).round().max(1.0) as u16;
+    let hoehe_punkte = (hoehe_mm * VORSCHAU_PUNKTE_PRO_MM).round().max(1.0) as u16;
+    let mut raster = render::Raster::neu(breite_punkte, hoehe_punkte);
+    codes::setzen(
+        &mut raster,
+        code,
+        0.0,
+        0.0,
+        hoehe_mm,
+        modul * skalar,
+        VORSCHAU_PUNKTE_PRO_MM as u32,
+        schrift_datei,
+    )?;
+    Ok((raster_bild(&raster), breite_mm, hoehe_mm))
+}
+
+/// Ein Code-Feld neu zeichnen: Matrix bauen, größte ganzzahlige Modulgröße zum
+/// Feld suchen und das Feld auf die echte Größe des Codes stellen.
+fn code_zeichnen(objekt: &mut EtikettObjekt) -> Result<(), String> {
+    let code = codes::bauen(&objekt.inhalt.to_string(), objekt.typ, objekt.symbole)?;
+    let modul = codes::modul_punkte(
+        &code,
+        objekt.w,
+        objekt.h,
+        commands::PUNKTE_PRO_MM,
+    );
+    let (bild, breite, hoehe) = code_bild(&code, modul, objekt.h, &objekt.datei.to_string())?;
+    objekt.bild = bild;
+    objekt.w = breite;
+    objekt.h = hoehe;
+    Ok(())
+}
+
+/// Ein QR-Code-Feld (typ 2) oder ein Barcode-Feld (typ 3) dazu.
+fn code_neu(fenster: &LabelApp, typ: i32) {
+    let symbologie = fenster.get_zeile_symbole().max(0);
+    let inhalt = if typ == 2 { "Seh-Test" } else { "400123456789" }.to_string();
+    let schrift_datei = fenster.get_schrift_datei().to_string();
+    let code = match codes::bauen(&inhalt, typ, symbologie) {
+        Ok(code) => code,
+        Err(meldung) => {
+            fenster.set_hinweis(meldung.as_str().into());
+            return;
+        }
+    };
+    // Anfangsfeld: der QR quadratisch, der Barcode breit und zehn Millimeter hoch
+    let (feld_breite, feld_hoehe) = if typ == 2 { (13.0, 13.0) } else { (34.0, 10.0) };
+    let modul = codes::modul_punkte(&code, feld_breite, feld_hoehe, commands::PUNKTE_PRO_MM);
+    let (bild, breite, hoehe) = match code_bild(&code, modul, feld_hoehe, &schrift_datei) {
+        Ok(ergebnis) => ergebnis,
+        Err(meldung) => {
+            fenster.set_hinweis(meldung.as_str().into());
+            return;
+        }
+    };
+    let mut objekte = objekte_holen(fenster);
+    let (x, y) = neuer_ort(&objekte);
+    objekte.push(EtikettObjekt {
+        typ,
+        x,
+        y,
+        w: breite,
+        h: hoehe,
+        datei: schrift_datei.into(),
+        schrift_name: fenster.get_schrift_name().to_string().into(),
+        inhalt: inhalt.into(),
+        hoehe_mm: feld_hoehe,
+        symbole: symbologie,
+        bild,
+    });
+    let stelle = objekte.len() as i32 - 1;
+    objekte_setzen(fenster, &objekte);
+    fenster.set_gewaehlt(stelle);
+    fenster.set_hinweis(if modul <= 1 {
+        "Code ist klein – für einen scannbaren Druck das Feld größer ziehen"
+    } else {
+        "Inhalt oben ändern, Feld mit den Griffen größer oder kleiner ziehen"
+    }
+    .into());
+}
+
 /// Ein Bilddatei laden und als Anzeigebild samt Seitenverhältnis zurückgeben.
 fn bild_geometrie(pfad: &Path) -> Result<(slint::Image, f32), String> {
     let geladen = (|| -> Result<(slint::Image, f32), image::ImageError> {
@@ -466,6 +645,7 @@ fn objekt_bild_neu(fenster: &LabelApp) {
         schrift_name: "".into(),
         inhalt: "".into(),
         hoehe_mm: 0.0,
+        symbole: 0,
         bild: slint::Image::default(),
     });
     let stelle = objekte.len() as i32 - 1;
@@ -493,6 +673,7 @@ fn objekt_text_neu(fenster: &LabelApp) {
         schrift_name: schrift_name.into(),
         inhalt: inhalt.into(),
         hoehe_mm: groesse,
+        symbole: 0,
         bild,
     });
     let stelle = objekte.len() as i32 - 1;
@@ -518,7 +699,7 @@ fn objekt_loeschen(fenster: &LabelApp) {
     }
 }
 
-/// Die Textzeile oben auf das gewählte Textfeld anwenden.
+/// Die Inhaltszeile oben auf das gewählte Textfeld oder den gewählten Code anwenden.
 fn text_zeile_neu(fenster: &LabelApp) {
     let stelle = fenster.get_gewaehlt();
     if stelle < 0 {
@@ -526,22 +707,32 @@ fn text_zeile_neu(fenster: &LabelApp) {
     }
     let inhalt = fenster.get_zeile_inhalt().to_string();
     objekt_zeile_aendern(fenster, stelle as usize, |objekt| {
-        if objekt.typ != 1 {
-            return;
+        match objekt.typ {
+            1 => {
+                objekt.inhalt = inhalt.as_str().into();
+                let (bild, breite, hoehe) = text_bild(
+                    &objekt.inhalt.to_string(),
+                    &objekt.datei.to_string(),
+                    objekt.hoehe_mm,
+                );
+                objekt.bild = bild;
+                objekt.w = breite;
+                objekt.h = hoehe;
+            }
+            2 | 3 => {
+                // Auch ein Inhalt, der gerade keinen Code ergibt, bleibt stehen:
+                // sonst wäre das Feld beim ersten halbfertigen Tipp weg.
+                objekt.inhalt = inhalt.as_str().into();
+                if let Err(meldung) = code_zeichnen(objekt) {
+                    fenster.set_hinweis(meldung.as_str().into());
+                }
+            }
+            _ => {}
         }
-        objekt.inhalt = inhalt.as_str().into();
-        let (bild, breite, hoehe) = text_bild(
-            &objekt.inhalt.to_string(),
-            &objekt.datei.to_string(),
-            objekt.hoehe_mm,
-        );
-        objekt.bild = bild;
-        objekt.w = breite;
-        objekt.h = hoehe;
     });
 }
 
-/// Die Höhe aus der Zeile oben auf das gewählte Textfeld anwenden.
+/// Die Höhe aus der Zeile oben auf das gewählte Textfeld oder den Code anwenden.
 fn groesse_zeile_neu(fenster: &LabelApp) {
     let stelle = fenster.get_gewaehlt();
     let groesse = fenster.get_zeile_hoehe() as f32;
@@ -550,18 +741,49 @@ fn groesse_zeile_neu(fenster: &LabelApp) {
         return;
     }
     objekt_zeile_aendern(fenster, stelle as usize, |objekt| {
-        if objekt.typ != 1 {
+        match objekt.typ {
+            1 => {
+                objekt.hoehe_mm = groesse;
+                let (bild, breite, hoehe) = text_bild(
+                    &objekt.inhalt.to_string(),
+                    &objekt.datei.to_string(),
+                    groesse,
+                );
+                objekt.bild = bild;
+                objekt.w = breite;
+                objekt.h = hoehe;
+            }
+            2 | 3 => {
+                objekt.hoehe_mm = groesse;
+                if objekt.typ == 2 {
+                    // Ein QR-Code bleibt quadratisch
+                    objekt.w = groesse;
+                }
+                if let Err(meldung) = code_zeichnen(objekt) {
+                    fenster.set_hinweis(meldung.as_str().into());
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Die Barcode-Art aus der Zeile oben auf den gewählten Barcode anwenden.
+fn symbologie_zeile_neu(fenster: &LabelApp) {
+    let symbologie = fenster.get_zeile_symbole().max(0);
+    einstellungen_speichern(fenster);
+    let stelle = fenster.get_gewaehlt();
+    if stelle < 0 {
+        return;
+    }
+    objekt_zeile_aendern(fenster, stelle as usize, |objekt| {
+        if objekt.typ != 3 {
             return;
         }
-        objekt.hoehe_mm = groesse;
-        let (bild, breite, hoehe) = text_bild(
-            &objekt.inhalt.to_string(),
-            &objekt.datei.to_string(),
-            groesse,
-        );
-        objekt.bild = bild;
-        objekt.w = breite;
-        objekt.h = hoehe;
+        objekt.symbole = symbologie;
+        if let Err(meldung) = code_zeichnen(objekt) {
+            fenster.set_hinweis(meldung.as_str().into());
+        }
     });
 }
 
@@ -615,6 +837,7 @@ fn bild_ablegen(fenster: &LabelApp, pfad: &Path, x_mm: f32, y_mm: f32) {
                 schrift_name: "".into(),
                 inhalt: "".into(),
                 hoehe_mm: 0.0,
+                symbole: 0,
                 bild,
             });
             let stelle = objekte.len() as i32 - 1;
@@ -668,6 +891,13 @@ fn anfangs_objekte(fenster: &LabelApp) {
 }
 
 fn verdrahten(fenster: &LabelApp) {
+    // Die Barcode-Arten für das Auswahlfeld in der Inhaltszeile
+    let arten: Vec<slint::SharedString> = codes::SYMBOLE
+        .iter()
+        .map(|art| slint::SharedString::from(*art))
+        .collect();
+    fenster.set_symbole_liste(std::rc::Rc::new(VecModel::from(arten)).into());
+
     let schwach = fenster.as_weak();
     fenster.on_neu_abfragen(move || gerat_abfragen(schwach.clone()));
 
@@ -720,6 +950,27 @@ fn verdrahten(fenster: &LabelApp) {
     });
 
     let schwach = fenster.as_weak();
+    fenster.on_objekt_qr_neu(move || {
+        if let Some(fenster) = schwach.upgrade() {
+            code_neu(&fenster, 2);
+        }
+    });
+
+    let schwach = fenster.as_weak();
+    fenster.on_objekt_barcode_neu(move || {
+        if let Some(fenster) = schwach.upgrade() {
+            code_neu(&fenster, 3);
+        }
+    });
+
+    let schwach = fenster.as_weak();
+    fenster.on_symbologie_zeile(move || {
+        if let Some(fenster) = schwach.upgrade() {
+            symbologie_zeile_neu(&fenster);
+        }
+    });
+
+    let schwach = fenster.as_weak();
     fenster.on_objekt_loeschen(move || {
         if let Some(fenster) = schwach.upgrade() {
             objekt_loeschen(&fenster);
@@ -751,6 +1002,13 @@ fn verdrahten(fenster: &LabelApp) {
             objekt.y = y;
             objekt.w = breite;
             objekt.h = hoehe;
+            // Bei einem Code folgt die Größe der Modulraster: das Feld springt
+            // auf die echte Größe, damit die Modulseite ganzzahlig bleibt.
+            if objekt.typ == 2 || objekt.typ == 3 {
+                if let Err(meldung) = code_zeichnen(objekt) {
+                    fenster.set_hinweis(meldung.as_str().into());
+                }
+            }
         });
     });
 }
@@ -771,19 +1029,29 @@ fn schrift_waehlen(schwach: slint::Weak<LabelApp>) {
                 let pfad = gewaehlt.pfad.to_string_lossy().to_string();
                 let familie = gewaehlt.familie.clone();
                 objekt_zeile_aendern(&fenster, stelle as usize, |objekt| {
-                    if objekt.typ != 1 {
-                        return;
+                    match objekt.typ {
+                        1 => {
+                            objekt.datei = pfad.as_str().into();
+                            objekt.schrift_name = familie.as_str().into();
+                            let (bild, breite, hoehe) = text_bild(
+                                &objekt.inhalt.to_string(),
+                                &objekt.datei.to_string(),
+                                objekt.hoehe_mm,
+                            );
+                            objekt.bild = bild;
+                            objekt.w = breite;
+                            objekt.h = hoehe;
+                        }
+                        // Ein Barcode braucht die Schrift für seine lesbare Zeile
+                        3 => {
+                            objekt.datei = pfad.as_str().into();
+                            objekt.schrift_name = familie.as_str().into();
+                            if let Err(meldung) = code_zeichnen(objekt) {
+                                fenster.set_hinweis(meldung.as_str().into());
+                            }
+                        }
+                        _ => {}
                     }
-                    objekt.datei = pfad.as_str().into();
-                    objekt.schrift_name = familie.as_str().into();
-                    let (bild, breite, hoehe) = text_bild(
-                        &objekt.inhalt.to_string(),
-                        &objekt.datei.to_string(),
-                        objekt.hoehe_mm,
-                    );
-                    objekt.bild = bild;
-                    objekt.w = breite;
-                    objekt.h = hoehe;
                 });
             }
         }
@@ -802,6 +1070,9 @@ fn einstellungen_laden(fenster: &LabelApp) {
     }
     if let Some(hoehe) = gemerkt.get("zeile_hoehe").and_then(|h| h.parse::<i32>().ok()) {
         fenster.set_zeile_hoehe(hoehe);
+    }
+    if let Some(art) = gemerkt.get("symbologie").and_then(|s| s.parse::<i32>().ok()) {
+        fenster.set_zeile_symbole(art);
     }
     let bluetooth = gemerkt.get("ueber_bluetooth").map(|b| b == "ja").unwrap_or(false);
     UEBER_BLUETOOTH.store(bluetooth, std::sync::atomic::Ordering::Relaxed);
@@ -831,6 +1102,7 @@ fn einstellungen_speichern(fenster: &LabelApp) {
         ("schrift_datei".to_string(), fenster.get_schrift_datei().to_string()),
         ("schrift_name".to_string(), fenster.get_schrift_name().to_string()),
         ("zeile_hoehe".to_string(), fenster.get_zeile_hoehe().to_string()),
+        ("symbologie".to_string(), fenster.get_zeile_symbole().to_string()),
         ("dichte".to_string(), fenster.get_dichte().to_string()),
         (
             "ueber_bluetooth".to_string(),
@@ -970,6 +1242,25 @@ fn drucken_aus_der_flaeche(schwach: slint::Weak<LabelApp>) {
                     },
                     commands::PUNKTE_PRO_MM as f32,
                 )?,
+                2 | 3 if !objekt.inhalt.is_empty() => {
+                    let code = codes::bauen(&objekt.inhalt.to_string(), objekt.typ, objekt.symbole)?;
+                    let modul = codes::modul_punkte(
+                        &code,
+                        objekt.w,
+                        objekt.h,
+                        commands::PUNKTE_PRO_MM,
+                    );
+                    codes::setzen(
+                        &mut schirm,
+                        &code,
+                        objekt.x,
+                        objekt.y,
+                        objekt.h,
+                        modul,
+                        commands::PUNKTE_PRO_MM,
+                        &objekt.datei.to_string(),
+                    )?;
+                }
                 _ => {}
             }
         }
@@ -1094,6 +1385,7 @@ fn vorlage_speichern(schwach: slint::Weak<LabelApp>) {
             (format!("objekt{stelle}_schrift_name"), objekt.schrift_name.to_string()),
             (format!("objekt{stelle}_inhalt"), objekt.inhalt.to_string()),
             (format!("objekt{stelle}_hoehe"), objekt.hoehe_mm.to_string()),
+            (format!("objekt{stelle}_symbole"), objekt.symbole.to_string()),
         ]);
     }
     match vorlagen::speichere(&name, &felder) {
@@ -1149,13 +1441,17 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                         let schrift_name = hol("schrift_name");
                         let inhalt = hol("inhalt");
                         let hoehe_mm: f32 = hol("hoehe").parse().unwrap_or(5.0);
+                        let symbologie: i32 = hol("symbole").parse().unwrap_or(0);
                         let (bild, w, h) = if typ == 0 {
                             match bild_geometrie(Path::new(&datei)) {
                                 Ok((bild, _)) => (bild, w, h),
                                 Err(_) => (slint::Image::default(), w, h),
                             }
-                        } else {
+                        } else if typ == 1 {
                             text_bild(&inhalt, &datei, hoehe_mm)
+                        } else {
+                            // Der Code wird gleich aus seinem Inhalt gezeichnet
+                            (slint::Image::default(), w, h)
                         };
                         objekte.push(EtikettObjekt {
                             typ,
@@ -1167,8 +1463,16 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                             schrift_name: schrift_name.into(),
                             inhalt: inhalt.into(),
                             hoehe_mm,
+                            symbole: symbologie,
                             bild,
                         });
+                        if typ == 2 || typ == 3 {
+                            if let Some(objekt) = objekte.last_mut() {
+                                if let Err(meldung) = code_zeichnen(objekt) {
+                                    fenster.set_hinweis(meldung.as_str().into());
+                                }
+                            }
+                        }
                     }
                 }
                 // alte Vorlagen: ein Bild und ein Text in den alten Feldern
@@ -1190,6 +1494,7 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                                     schrift_name: "".into(),
                                     inhalt: "".into(),
                                     hoehe_mm: 0.0,
+                                    symbole: 0,
                                     bild,
                                 });
                             }
@@ -1217,6 +1522,7 @@ fn vorlage_laden(schwach: slint::Weak<LabelApp>) {
                             schrift_name: schrift_name.into(),
                             inhalt: inhalt.into(),
                             hoehe_mm,
+                            symbole: 0,
                             bild,
                         });
                     }
