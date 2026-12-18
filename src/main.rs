@@ -550,7 +550,9 @@ fn naturliche_breite(objekt: &EtikettObjekt) -> Option<f32> {
         breite_faktor: 1.0,
         ausrichtung: 0,
     };
-    render::text_mass(&platz, commands::PUNKTE_PRO_MM as f32)
+    // Gemessen wird bei derselben Feinheit wie die Anzeige sonst auch – sonst
+    // stimmen Nenner und Zähler des Faktors nicht miteinander.
+    render::text_mass(&platz, VORSCHAU_PUNKTE_PRO_MM)
         .map(|(breite, _)| breite)
         .ok()
 }
@@ -1076,6 +1078,9 @@ fn verdrahten(fenster: &LabelApp) {
             return;
         }
         objekt_zeile_aendern(&fenster, stelle as usize, |objekt| {
+            // Die alten Maße braucht der Text, ehe sie überschrieben werden:
+            // daraus rechnet er Schrifthöhe und Breitenfaktor zurück.
+            let (alt_breite, alt_hoehe) = (objekt.w, objekt.h);
             objekt.x = x;
             objekt.y = y;
             objekt.w = breite;
@@ -1092,12 +1097,23 @@ fn verdrahten(fenster: &LabelApp) {
             // gewachsenen Breite. Der obere und untere Griff skaliert die
             // Schrifthöhe, die Ecke beides.
             if objekt.typ == 1 {
-                if objekt.h > 0.5 && hoehe > 0.5 {
-                    objekt.hoehe_mm = (objekt.hoehe_mm * (hoehe / objekt.h)).clamp(1.0, 20.0);
+                // Nur ein wirklicher Maßzug rechnet neu; ein Zug am Verschieben
+                // lässt Bild, Schrifthöhe und Faktor unangetastet.
+                let höhe_gezogen = (hoehe - alt_hoehe).abs() > 0.01;
+                let breite_gezogen = (breite - alt_breite).abs() > 0.01;
+                if !höhe_gezogen && !breite_gezogen {
+                    return;
                 }
-                if let Some(natuerlich) = naturliche_breite(objekt) {
-                    if natuerlich > 0.1 && breite > 0.5 {
-                        objekt.breite_faktor = (breite / natuerlich).clamp(0.2, 5.0);
+                // Erst die Schrifthöhe, dann der Breitenfaktor: der Faktor rechnet
+                // gegen die natürliche Breite der neuen Schrifthöhe.
+                if höhe_gezogen && alt_hoehe > 0.5 && hoehe > 0.5 {
+                    objekt.hoehe_mm = (objekt.hoehe_mm * (hoehe / alt_hoehe)).clamp(1.0, 20.0);
+                }
+                if breite_gezogen {
+                    if let Some(natuerlich) = naturliche_breite(objekt) {
+                        if natuerlich > 0.1 && breite > 0.5 {
+                            objekt.breite_faktor = (breite / natuerlich).clamp(0.2, 5.0);
+                        }
                     }
                 }
                 text_zeichnen(objekt);
