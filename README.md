@@ -1,0 +1,94 @@
+# Etiketten-Editor für den MarkLife P15
+
+Linux-App in Rust und [Slint](https://slint.dev): Etiketten bauen und auf den
+Mini-Etikettendrucker **MarkLife P15** (USB `5958:0015`) drucken.
+
+Der Drucker kommt nur mit einer Android-App, und die App kann kein USB. Diese App
+spricht das Druckprotokoll selbst — über USB **oder** Bluetooth.
+
+## Das Etikett
+
+50 mm lang × 15 mm breit, 8 Punkt pro mm (203 dpi), also **400 × 120 Punkt**.
+Zwischen den Etiketten sitzen 18 mm Lücke; der Drucker sucht sie über einen Sensor.
+
+Der Drucker kann **keinen Text** — auch Schrift wird von der App gerastert und als
+Bild gesendet.
+
+## Oberfläche
+
+* **Bild** – legt ein leeres Feld auf das Etikett; die Grafik zieht man aus dem
+  Dateimanager hinein. Grafiken kann man auch direkt auf das Etikett fallen lassen.
+* **Text** – ein Textfeld pro Zeile. Mehrere Zeilen = mehrere Felder.
+* **entfernen** – nimmt das angeklickte Feld.
+* **QR-Code und Barcode** – sind im Code vorbereitet, aber noch auskommentiert.
+* Felder lassen sich mit der Maus verschieben und an acht Greifpunkten skalieren.
+* Zoom und „einpassen".
+* **Vorlagen** speichern und laden: `~/.config/labelapp/vorlagen/`.
+* Gewählte **Schrift und Schriftgröße** bleiben über Neustarts erhalten
+  (`vorlagen/einstellungen.etikett`).
+* **Anzahl** (1–99) für Seriesdruck hintereinander.
+* **zum nächsten Etikett schieben** – Vorschub über den Sensor, wenn ein Etikett
+  unter dem Kopf stehen geblieben ist.
+* **auf Bluetooth umschalten** / **auf USB umschalten**.
+
+## Bauen
+
+    cargo build --release      # -> target/release/labelapp
+
+Nötig sind Rust (Ausgabe 1.85 oder neuer, die `Cargo.toml` nutzt Edition 2024) und
+die Entwicklungspakete von **Qt 6**. Das Qt-Backend ist Absicht: nur es nimmt
+Datei-Übergaben aus anderen Programmen an, das Standard-Backend von Slint nicht.
+
+## Drucker anschließen
+
+**USB** – der Drucker erscheint als `/dev/usb/lp0`. Der Nutzer muss in der Gruppe
+`lp` sein, Root ist nicht nötig.
+
+**Bluetooth** – es tauchen zwei Kennungen auf: `P15_…` und `P15_…_BLE`. Die
+BLE-Kennung lehnt das Koppeln ab (`AuthenticationFailed`); zu koppeln ist die
+**klassische** Kennung `P15_…`. Gedruckt wird über RFCOMM-Kanal 1 — es sind
+dieselben Bytes wie am USB. Die App sucht das gekoppelte Gerät mit `P15` im Namen;
+mit `LABELAPP_BT=AA:BB:CC:DD:EE:FF labelapp` lässt sich die Adresse setzen.
+
+## Kommandozeile
+
+Ohne Argumente startet die Oberfläche. Außerdem:
+
+    labelapp info                        Modell, Firmware, Serie, Akku, Schlafzeit
+    labelapp status                      bereit / kein Papier / Deckel offen / …
+    labelapp testdruck [Anzahl] [Stufe]  Probendruck, Stufe 1 bis 3
+    labelapp drucke <bild.png> [Stufe]   ein Bild auf ein Etikett
+    labelapp vorschau <bild> <aus.png>   gerastertes Etikett als PNG, ohne Drucker
+    labelapp marker                      Markierung aller vier Ecken
+    labelapp kamm                        Messkamm im Millimeterabstand
+    labelapp rand <Befehl>               Randsetzen zum Ausprobieren
+
+Zusätzlich `--bluetooth` (über Bluetooth statt USB), `LABELAPP_BT=<adresse>` und
+`LABELAPP_OHNE_RAND=1` (den Rand-Befehl weglassen).
+
+## Die Druckfolge
+
+Am Gerät verifiziert:
+
+    00 00 00 00 00 00      aufwecken
+    1F 70 02 <2|6|10>      Drucktiefe, Stufe 1 / 2 / 3
+    10 FF F1 02            Drucker aktivieren  – fehlt er, passiert nichts
+    1F 11 51               Positionserkennung an  (einmal pro Serie)
+    1D 76 30 00 <w lo,hi> <h lo,hi> <Raster>     Etikett (ESC/POS GS v 0, 1 bit/Pixel)
+    1F 12 20 00            nächstes Etikett, sensorgeführt  (nach jedem Etikett)
+    1F 11 50               Positionserkennung aus (nach dem letzten Etikett)
+    10 FF F1 45            freigeben
+
+Status fragt `10 FF 40` ab; `1F 20 00` antwortet am USB nicht. Abgesehen davon
+antworten Modell `10 FF 20 F0`, Firmware `… F1`, Serie `… F2`, Boot `… EF` und
+Akku `10 FF 50 F1`.
+
+## Was (noch) nicht geht
+
+* QR-Code und Barcode: vorbereitet, aber auskommentiert.
+* Keine Geräteauswahl in der Oberfläche — die Adresse kommt aus der Suche oder aus
+  `LABELAPP_BT`.
+* Ein Etikett **zurückziehen** kann der P15 nicht. Zwei Sondierungen durch die
+  Vorschubbefehle haben kein rückwärts laufendes Kommando gefunden; das Zurückziehen
+  bei einer Kalibrierung gehört zur Kantensuche und ist nicht separat auslösbar.
+* Linux only: `/dev/usb/lp0`, RFCOMM und das Qt-Backend.
