@@ -1,0 +1,484 @@
+// Oberfläche der MarkLife-P15-App.
+// Ein Etikett mit mehreren Objekten: Bildvierecke (Grafik per Drag & Drop
+// hineinziehen) und Textfelder (je einzeilig, Größe über "Höhe mm").
+
+import { Button, Slider, Palette, ComboBox, LineEdit, SpinBox } from "std-widgets.slint";
+
+// Ein Objekt auf dem Etikett. Ort und Maß in Millimetern.
+// typ: 0 = Bild, 1 = Text.  datei: beim Bild die Bilddatei, beim Text die Schriftdatei.
+// bild: das angezeigte Bild (beim Text von Rust vorgelagert).
+export struct EtikettObjekt {
+    typ: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    datei: string,
+    schrift-name: string,
+    inhalt: string,
+    hoehe-mm: float,
+    bild: image,
+}
+
+export component LabelApp inherits Window {
+    title: "MarkLife P15 – Seh-Test";
+    preferred-width: 1060px;
+    preferred-height: 660px;
+    min-width: 980px;
+    min-height: 440px;
+    background: Palette.background;
+
+    // Zoom in Punkt pro Millimeter; 0 passt das Etikett an die Zeichenfläche an
+    in-out property <length> zoom: 0px;
+    // 56 und 16 = Etikettmaß plus etwa ein Zehntel Rand
+    out property <length> zoom-wirksam: zoom > 0px ? zoom : min(canvas.width / 56, canvas.height / 16);
+
+    // Die Objekte auf dem Etikett und das davon gewählte (-1 = keins)
+    in-out property <[EtikettObjekt]> objekte: [];
+    in-out property <int> gewaehlt: -1;
+
+    // Die Zeile oben bearbeitet das gewählte Textfeld
+    in-out property <string> zeile-inhalt: "";
+    in-out property <int> zeile-hoehe: 5;
+    changed gewaehlt => {
+        if (gewaehlt >= 0 && gewaehlt < objekte.length && objekte[gewaehlt].typ == 1) {
+            zeile-inhalt = objekte[gewaehlt].inhalt;
+            zeile-hoehe = Math.round(objekte[gewaehlt].hoehe-mm);
+        }
+    }
+
+    // Standardschrift für neue Textfelder
+    in property <string> schrift-name: "keine Schrift gewählt";
+    in property <string> schrift-datei: "";
+    in-out property <string> hinweis: "Bild oder Text klicken, oder Grafik aufs Etikett ziehen";
+    // Vorlagen: Name, Liste der gespeicherten, gewählter Eintrag
+    in-out property <string> vorlage-name: "";
+    in property <[string]> vorlagen-liste: [];
+    in-out property <int> vorlage-index: -1;
+    in property <string> verbindung: "USB – /dev/usb/lp0";
+    in-out property <float> dichte: 2;
+    // Aussehen: 0 automatisch, 1 hell, 2 dunkel
+    in-out property <int> schema: 0;
+
+    // Gerätebereich: kommt vom Drucker, gesetzt von Rust
+    in property <string> modell: "P15";
+    in property <string> firmware: "Firmware – · Boot –";
+    in property <string> serie: "–";
+    in property <string> akku: "Akku: –";
+    in property <string> schlafzeit: "Schlafzeit: –";
+    in property <string> zustand: "noch nicht abgefragt";
+    in property <bool> stoerung: false;
+
+    callback neu-abfragen;
+    callback drucken;
+    callback kalibrieren;
+    callback bild-drop(dat: data-transfer, x-mm: float, y-mm: float);
+    callback schrift-waehlen;
+    callback vorlage-speichern;
+    callback vorlage-laden;
+    callback vorlage-loeschen;
+    callback objekt-bild-neu;
+    callback objekt-text-neu;
+    callback objekt-loeschen;
+    callback text-zeile;
+    callback groesse-zeile;
+    // Rust setzt Ort und Maß eines Objekts; die Griffe rechnen nur die neuen Werte aus
+    callback objekt-aendern(idx: int, x: float, y: float, w: float, h: float);
+
+    // Das Papier ist immer weiß; alles um das Etikett folgt der Palette.
+    private property <bool> dunkel: Palette.background.to-oklch().lightness < 0.5;
+    private property <brush> text-zweit: Palette.foreground.with-alpha(0.62);
+    private property <brush> trennlinie: Palette.border;
+    private property <brush> akzent: Palette.accent-background;
+    private property <brush> bereit-farbe: dunkel ? #5cc98c : #157f3c;
+
+    HorizontalLayout {
+        spacing: 14px;
+        padding: 14px;
+
+        // ---------- Editor ----------
+        VerticalLayout {
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                Button { text: "Bild"; clicked => { objekt-bild-neu(); } }
+                Button { text: "Text"; clicked => { objekt-text-neu(); } }
+                Button { text: "entfernen"; clicked => { objekt-loeschen(); } }
+                // QR-Code und Barcode: vorbereitet, noch nicht gebaut.
+                // Zum Weitermachen diese zwei Zeilen einkommentieren und in
+                // main.rs die passende Objektart ergänzen (typ 2 und 3).
+                // Button { text: "QR-Code"; }
+                // Button { text: "Barcode"; }
+                Rectangle { }
+                Rectangle {
+                    min-width: 150px;
+                    max-width: 150px;
+                    ComboBox {
+                        x: 0;
+                        width: parent.width;
+                        model: ["Automatisch", "Hell", "Dunkel"];
+                        current-index <=> schema;
+                        changed current-index => {
+                            Palette.color-scheme = self.current-index == 1 ? ColorScheme.light
+                                             : self.current-index == 2 ? ColorScheme.dark
+                                             : ColorScheme.unknown;
+                        }
+                    }
+                }
+                Button { text: "einpassen"; clicked => { zoom = 0px; } }
+                Button { text: "-"; clicked => { zoom = max(4px, zoom-wirksam / 1.25); } }
+                Button { text: "+"; clicked => { zoom = min(40px, zoom-wirksam * 1.25); } }
+            }
+
+            // ---------- Textzeile: bearbeitet das gewählte Textfeld ----------
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Text"; font-size: 13px; color: text-zweit; }
+                LineEdit {
+                    text <=> zeile-inhalt;
+                    placeholder-text: "Text des gewählten Feldes";
+                    changed text => { text-zeile(); }
+                }
+                Text { text: "Höhe mm"; font-size: 13px; color: text-zweit; }
+                SpinBox {
+                    minimum: 2;
+                    maximum: 14;
+                    value <=> zeile-hoehe;
+                    changed value => { groesse-zeile(); }
+                }
+                Button { text: "Schrift wählen"; clicked => { schrift-waehlen(); } }
+                Text { text: schrift-name; font-size: 13px; color: text-zweit; }
+            }
+
+            canvas := Rectangle {
+                clip: true;
+                border-radius: 8px;
+                background: Palette.alternate-background;
+
+                // Etikett in Schirlage: 50 mm breit, 15 mm hoch. Alles außerhalb
+                // des Papiers ist abgeschnitten, wie auf dem Ausdruck.
+                Rectangle {
+                    clip: true;
+                    x: parent.width / 2 - 50 * zoom-wirksam / 2;
+                    y: parent.height / 2 - 15 * zoom-wirksam / 2;
+                    width: 50 * zoom-wirksam;
+                    height: 15 * zoom-wirksam;
+                    background: white;
+                    border-width: 1px;
+                    border-color: #b7bcc6;
+
+                    // Millimeter-Raster alle 10 mm
+                    for mmx in 6: Rectangle {
+                        x: (mmx * 10) * zoom-wirksam;
+                        width: 1px;
+                        height: parent.height;
+                        background: #e9ebef;
+                    }
+
+                    // alle Objekte: zuerst genanntes hinten, letztes vorn
+                    for obj[idx] in objekte: Rectangle {
+                        x: obj.x * zoom-wirksam;
+                        y: obj.y * zoom-wirksam;
+                        width: obj.w * zoom-wirksam;
+                        height: obj.h * zoom-wirksam;
+
+                        Image {
+                            source: obj.bild;
+                            width: parent.width;
+                            height: parent.height;
+                        }
+
+                        // leeres Bildviereck: wartet auf eine Grafik
+                        Rectangle {
+                            visible: obj.typ == 0 && obj.datei == "";
+                            border-width: 1px;
+                            border-color: akzent;
+                            Text {
+                                x: 0;
+                                y: parent.height / 2 - 8px;
+                                width: parent.width;
+                                text: "Grafik hierher ziehen";
+                                horizontal-alignment: center;
+                                font-size: 11px;
+                                color: text-zweit;
+                            }
+                        }
+
+                        // Rahmen nur ums gewählte Objekt
+                        Rectangle {
+                            border-width: 1px;
+                            border-color: akzent;
+                            visible: idx == gewaehlt;
+                        }
+
+                        // Verschieben und Auswählen
+                        taMove := TouchArea {
+                            width: parent.width;
+                            height: parent.height;
+                            clicked => { gewaehlt = idx; }
+                            moved => {
+                                if (taMove.pressed && gewaehlt == idx) {
+                                    objekt-aendern(idx,
+                                        objekte[idx].x + (taMove.mouse-x - taMove.pressed-x) / zoom-wirksam,
+                                        objekte[idx].y + (taMove.mouse-y - taMove.pressed-y) / zoom-wirksam,
+                                        objekte[idx].w,
+                                        objekte[idx].h);
+                                }
+                            }
+                        }
+
+                        // Griffe nur am gewählten Bildviereck:
+                        // Ecken proportional, Seiten nur eine Richtung
+                        Rectangle {
+                            visible: idx == gewaehlt && obj.typ == 0;
+                            x: -6px; y: -6px; width: 12px; height: 12px;
+                            border-radius: 2px; border-width: 1px; border-color: akzent;
+                            background: taNW.pressed ? akzent : white;
+                            taNW := TouchArea {
+                                moved => {
+                                    if (taNW.pressed && objekte[idx].w + (taNW.pressed-x - taNW.mouse-x) / zoom-wirksam >= 4) {
+                                        let neu = objekte[idx].w + (taNW.pressed-x - taNW.mouse-x) / zoom-wirksam;
+                                        objekt-aendern(idx,
+                                            objekte[idx].x + (taNW.mouse-x - taNW.pressed-x) / zoom-wirksam,
+                                            objekte[idx].y + objekte[idx].h - objekte[idx].h * neu / objekte[idx].w,
+                                            neu,
+                                            objekte[idx].h * neu / objekte[idx].w);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: idx == gewaehlt && obj.typ == 0;
+                            x: obj.w * zoom-wirksam - 6px; y: -6px; width: 12px; height: 12px;
+                            border-radius: 2px; border-width: 1px; border-color: akzent;
+                            background: taNE.pressed ? akzent : white;
+                            taNE := TouchArea {
+                                moved => {
+                                    if (taNE.pressed && objekte[idx].w + (taNE.mouse-x - taNE.pressed-x) / zoom-wirksam >= 4) {
+                                        let neu = objekte[idx].w + (taNE.mouse-x - taNE.pressed-x) / zoom-wirksam;
+                                        objekt-aendern(idx,
+                                            objekte[idx].x,
+                                            objekte[idx].y + objekte[idx].h - objekte[idx].h * neu / objekte[idx].w,
+                                            neu,
+                                            objekte[idx].h * neu / objekte[idx].w);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: idx == gewaehlt && obj.typ == 0;
+                            x: -6px; y: obj.h * zoom-wirksam - 6px; width: 12px; height: 12px;
+                            border-radius: 2px; border-width: 1px; border-color: akzent;
+                            background: taSW.pressed ? akzent : white;
+                            taSW := TouchArea {
+                                moved => {
+                                    if (taSW.pressed && objekte[idx].w + (taSW.pressed-x - taSW.mouse-x) / zoom-wirksam >= 4) {
+                                        let neu = objekte[idx].w + (taSW.pressed-x - taSW.mouse-x) / zoom-wirksam;
+                                        objekt-aendern(idx,
+                                            objekte[idx].x + (taSW.mouse-x - taSW.pressed-x) / zoom-wirksam,
+                                            objekte[idx].y,
+                                            neu,
+                                            objekte[idx].h * neu / objekte[idx].w);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: idx == gewaehlt && obj.typ == 0;
+                            x: obj.w * zoom-wirksam - 6px; y: obj.h * zoom-wirksam - 6px; width: 12px; height: 12px;
+                            border-radius: 2px; border-width: 1px; border-color: akzent;
+                            background: taSE.pressed ? akzent : white;
+                            taSE := TouchArea {
+                                moved => {
+                                    if (taSE.pressed && objekte[idx].w + (taSE.mouse-x - taSE.pressed-x) / zoom-wirksam >= 4) {
+                                        let neu = objekte[idx].w + (taSE.mouse-x - taSE.pressed-x) / zoom-wirksam;
+                                        objekt-aendern(idx,
+                                            objekte[idx].x,
+                                            objekte[idx].y,
+                                            neu,
+                                            objekte[idx].h * neu / objekte[idx].w);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: idx == gewaehlt && obj.typ == 0;
+                            x: obj.w * zoom-wirksam / 2 - 6px; y: -6px; width: 12px; height: 12px;
+                            border-radius: 2px; border-width: 1px; border-color: akzent;
+                            background: taN.pressed ? akzent : white;
+                            taN := TouchArea {
+                                moved => {
+                                    if (taN.pressed && objekte[idx].h + (taN.pressed-y - taN.mouse-y) / zoom-wirksam >= 2) {
+                                        objekt-aendern(idx,
+                                            objekte[idx].x,
+                                            objekte[idx].y + (taN.mouse-y - taN.pressed-y) / zoom-wirksam,
+                                            objekte[idx].w,
+                                            objekte[idx].h + (taN.pressed-y - taN.mouse-y) / zoom-wirksam);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: idx == gewaehlt && obj.typ == 0;
+                            x: obj.w * zoom-wirksam / 2 - 6px; y: obj.h * zoom-wirksam - 6px; width: 12px; height: 12px;
+                            border-radius: 2px; border-width: 1px; border-color: akzent;
+                            background: taS.pressed ? akzent : white;
+                            taS := TouchArea {
+                                moved => {
+                                    if (taS.pressed && objekte[idx].h + (taS.mouse-y - taS.pressed-y) / zoom-wirksam >= 2) {
+                                        objekt-aendern(idx,
+                                            objekte[idx].x,
+                                            objekte[idx].y,
+                                            objekte[idx].w,
+                                            objekte[idx].h + (taS.mouse-y - taS.pressed-y) / zoom-wirksam);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: idx == gewaehlt && obj.typ == 0;
+                            x: -6px; y: obj.h * zoom-wirksam / 2 - 6px; width: 12px; height: 12px;
+                            border-radius: 2px; border-width: 1px; border-color: akzent;
+                            background: taW.pressed ? akzent : white;
+                            taW := TouchArea {
+                                moved => {
+                                    if (taW.pressed && objekte[idx].w + (taW.pressed-x - taW.mouse-x) / zoom-wirksam >= 4) {
+                                        objekt-aendern(idx,
+                                            objekte[idx].x + (taW.mouse-x - taW.pressed-x) / zoom-wirksam,
+                                            objekte[idx].y,
+                                            objekte[idx].w + (taW.pressed-x - taW.mouse-x) / zoom-wirksam,
+                                            objekte[idx].h);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: idx == gewaehlt && obj.typ == 0;
+                            x: obj.w * zoom-wirksam - 6px; y: obj.h * zoom-wirksam / 2 - 6px; width: 12px; height: 12px;
+                            border-radius: 2px; border-width: 1px; border-color: akzent;
+                            background: taE.pressed ? akzent : white;
+                            taE := TouchArea {
+                                moved => {
+                                    if (taE.pressed && objekte[idx].w + (taE.mouse-x - taE.pressed-x) / zoom-wirksam >= 4) {
+                                        objekt-aendern(idx,
+                                            objekte[idx].x,
+                                            objekte[idx].y,
+                                            objekte[idx].w + (taE.mouse-x - taE.pressed-x) / zoom-wirksam,
+                                            objekte[idx].h);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Drop-Fläche über der ganzen Zeichenfläche:
+                // fällt die Datei auf ein Bildviereck, füllt sie es; sonst kommt
+                // ein neues Bildviereck an die Stelle.
+                da := DropArea {
+                    can-drop(ev) => {
+                        return ev.proposed-action == DragAction.none ? DragAction.copy : ev.proposed-action;
+                    }
+                    dropped(ev) => {
+                        bild-drop(ev.data,
+                                  (ev.position.x - (canvas.width / 2 - 50 * zoom-wirksam / 2)) / zoom-wirksam,
+                                  (ev.position.y - (canvas.height / 2 - 15 * zoom-wirksam / 2)) / zoom-wirksam);
+                        return ev.proposed-action == DragAction.none ? DragAction.copy : ev.proposed-action;
+                    }
+                }
+                Rectangle {
+                    x: 4px; y: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height - 8px;
+                    border-radius: 6px;
+                    border-width: da.has-drag ? 3px : 0px;
+                    border-color: akzent;
+                }
+
+                // Maßstabszeile: fest über der Zeichenfläche, am Layout ändert sie nichts
+                Text {
+                    x: 12px;
+                    y: 8px;
+                    text: "Etikett 50 × 15 mm · \{objekte.length} Objekt(e), gewählt: \{gewaehlt + 1}";
+                    font-size: 13px;
+                    color: text-zweit;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Vorlage"; font-size: 13px; color: text-zweit; }
+                LineEdit {
+                    text <=> vorlage-name;
+                    placeholder-text: "Name";
+                }
+                Button { text: "speichern"; clicked => { vorlage-speichern(); } }
+                ComboBox {
+                    model: vorlagen-liste;
+                    current-index <=> vorlage-index;
+                }
+                Button { text: "laden"; clicked => { vorlage-laden(); } }
+                Button { text: "löschen"; clicked => { vorlage-loeschen(); } }
+                Rectangle { }
+                // stauchbar: der Hinweis darf nie die Editor-Spalte aufweiten,
+                // sonst fehlt rechts der Platz für den Gerätebereich
+                Rectangle {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    Text {
+                        x: 0;
+                        width: parent.width;
+                        text: hinweis;
+                        font-size: 13px;
+                        color: akzent;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // ---------- Gerätebereich ----------
+        Rectangle {
+            min-width: 240px;
+            preferred-width: 260px;
+            border-radius: 8px;
+            background: Palette.control-background;
+
+            VerticalLayout {
+                spacing: 8px;
+                padding: 12px;
+
+                Text { text: modell; font-size: 20px; color: Palette.foreground; }
+                Text { text: firmware; font-size: 12px; color: text-zweit; }
+                Text { text: serie; font-size: 12px; color: text-zweit; }
+                Rectangle { height: 8px; }
+
+                Rectangle { height: 1px; background: trennlinie; }
+                Text { text: "Verbindung"; font-size: 13px; color: text-zweit; }
+                Text { text: verbindung; font-size: 13px; color: Palette.foreground; }
+                Button { text: "auf Bluetooth umschalten"; }
+                Button { text: "neu abfragen"; clicked => { neu-abfragen(); } }
+
+                Rectangle { height: 1px; background: trennlinie; }
+                Text { text: "Zustand"; font-size: 13px; color: text-zweit; }
+                Text { text: akku; font-size: 13px; color: Palette.foreground; }
+                Text { text: schlafzeit; font-size: 13px; color: Palette.foreground; }
+                Text { text: zustand; font-size: 13px;
+                       color: stoerung ? (dunkel ? #f08080 : #c02020) : bereit-farbe; }
+
+                Rectangle { height: 1px; background: trennlinie; }
+                Text { text: "Drucktiefe"; font-size: 13px; color: text-zweit; }
+                Slider { minimum: 1; maximum: 3; step: 1; value <=> dichte; }
+                Text { text: dichte < 2 ? "Stufe 1 – hell" : dichte < 3 ? "Stufe 2 – normal" : "Stufe 3 – kräftig";
+                       font-size: 12px; color: text-zweit; }
+
+                Rectangle { height: 1px; background: trennlinie; }
+                Button { text: "Etiketten kalibrieren"; clicked => { kalibrieren(); } }
+                Button { text: "Etikett drucken"; clicked => { drucken(); } }
+                Rectangle { }
+                Button { text: "Trennen"; }
+            }
+        }
+    }
+}
