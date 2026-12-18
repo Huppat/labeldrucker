@@ -1025,8 +1025,8 @@ fn kalibrieren(schwach: slint::Weak<LabelApp>) {
             device::kalibrieren(&mut *verbindung).map_err(Into::into)
         })();
         let meldung = match ergebnis {
-            Ok(()) => "Positionserkennung angestoßen".to_string(),
-            Err(fehler) => format!("Kalibrieren fehlgeschlagen: {fehler}"),
+            Ok(()) => "Zum nächsten Etikett vorgeschoben".to_string(),
+            Err(fehler) => format!("Vorschub fehlgeschlagen: {fehler}"),
         };
         let schwach = schwach.clone();
         let _ = slint::invoke_from_event_loop(move || {

@@ -186,20 +186,28 @@ pub fn drucke(
         // Der Drucker braucht nach dem Etikett einen Moment für den Vorschub.
         thread::sleep(Duration::from_millis(200));
     }
-
-    verbindung.senden(&commands::freigeben())?;
+    // Nach dem letzten Etikett läuft der Vorschub noch: die Erkennung muss
+    // zuerst aus, dann darf freigegeben werden – sonst bricht der Vorschub ab.
+    thread::sleep(Duration::from_millis(600));
     verbindung.senden(&commands::positionserkennung(false))?;
+    verbindung.senden(&commands::freigeben())?;
 
     Ok(rasters.len())
 }
 
-/// Etiketten kalibrieren: Positionserkennung an und wieder aus.
-/// Noch nicht am Gerät geprüft, ob der Drucker das außerhalb eines Auftrags annimmt.
+/// Zum nächsten Etikett vorschieben: der Sensor sucht die Lücke und der
+/// Drucker schiebt bis zum Anfang des nächsten Etiketts. Am Gerät verifiziert
+/// als Teil der Druckserie (`1F 12 20 00` nach jedem Etikett).
 pub fn kalibrieren(verbindung: &mut dyn Verbindung) -> io::Result<()> {
     verbindung.leeren()?;
     verbindung.senden(&commands::aufwecken())?;
+    verbindung.senden(&commands::aktivieren())?;
     verbindung.senden(&commands::positionserkennung(true))?;
     thread::sleep(Duration::from_millis(200));
+    verbindung.senden(&commands::naechstes_etikett())?;
+    // Der Vorschub läuft, bis der Kopf wieder auf Papier steht.
+    thread::sleep(Duration::from_millis(1500));
     verbindung.senden(&commands::positionserkennung(false))?;
+    verbindung.senden(&commands::freigeben())?;
     Ok(())
 }
